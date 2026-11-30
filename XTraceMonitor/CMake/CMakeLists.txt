@@ -21,7 +21,6 @@ project(xtracemonitor)
 #option(DEBUG_FEATURE                                            "Debug mode"                                              ON )
 #option(XMEMORY_CONTROL_FEATURE                                  "XMemory Control"                                         ON )
 
-option(GRP_OPENGL_FEATURE                                       "Graphics OpenGL ES required"                             ON )
 option(LINUX_X11_FEATURE                                        "Linux X11"                                               ON )
 
 option(USERINTERFACE_FEATURE                                    "User Interace"                                           ON )
