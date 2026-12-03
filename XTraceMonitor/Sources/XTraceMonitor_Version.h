@@ -19,7 +19,7 @@
 
 #define APPLICATION_VERSION                         8
 #define APPLICATION_SUBVERSION                      0
-#define APPLICATION_SUBVERSIONERR                   1
+#define APPLICATION_SUBVERSIONERR                   2
 
 #define APPLICATION_VERSION_STRINGIZE_(x)           #x
 #define APPLICATION_VERSION_STRINGIZE(x)            APPLICATION_VERSION_STRINGIZE_(x)
