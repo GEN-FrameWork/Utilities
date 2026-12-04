@@ -62,17 +62,15 @@ function EvidenceEnd()
   return FileCSV_Close();
 }
 
-function EnsureApplication_chrome_exe()
+function EnsureApplication_kingsquest_exe()
 {
-  var appname     = "chrome.exe";
-  var apppath     = "C:/Program Files/Google/Chrome/Application/chrome.exe";
-  var windowtitle     = "Google Chrome";
-  // Browser detected: URL cannot be captured - edit this value before running.
-  var url         = "https://globalnet.imtlazarus.com/lazarus/access.php";
-  var winx        = 35;
-  var winy        = 9;
-  var winw        = 912;
-  var winh        = 1283;
+  var appname     = "kingsquest.exe";
+  var apppath     = "D:/KingsQuest/kingsquest.exe";
+  var windowtitle     = "KingsQuest";
+  var winx        = 80;
+  var winy        = 50;
+  var winw        = 640;
+  var winh        = 400;
   var key         = appname;
 
   // Already prepared in this script run: restore geometry + focus.
@@ -92,24 +90,24 @@ function EnsureApplication_chrome_exe()
       Console_Printf("[Tests] Already running: %s / %s\n", appname, windowtitle);
     }
 
-  // Always navigate: a reused Chrome on the wrong page makes the sequence look random.
-  if(!OpenURL(url))
+  if(!already)
     {
-      Console_Printf("[Tests] FAIL OpenURL %s\n", url);
-      return false;
+      if(!ExecApplication(apppath))
+        {
+          Console_Printf("[Tests] FAIL ExecApplication %s\n", apppath);
+          return false;
+        }
+
+      if(!WaitWindow(appname, windowtitle, __qa_timeout_ms))
+        {
+          Console_Printf("[Tests] FAIL window not found: %s\n", windowtitle);
+          TerminateAplication(appname);
+          return false;
+        }
+
+      Console_Printf("[Tests] Started %s\n", apppath);
     }
 
-  if(!WaitWindow(appname, windowtitle, __qa_timeout_ms))
-    {
-      Console_Printf("[Tests] FAIL window not found: %s\n", windowtitle);
-      TerminateAplication(appname);
-      return false;
-    }
-
-  Console_Printf("[Tests] Opened URL %s\n", url);
-  Sleep(800);
-
-  // Focus as soon as the window exists — before geometry / bitmap search / keys.
   Screen_SetFocus(appname, windowtitle);
   Sleep(200);
 
@@ -129,13 +127,13 @@ function Recorded_001()
 {
   var scriptname  = GetNameScript();
   var session     = "Recorded_001";
-  var appname     = "chrome.exe";
-  var apppath     = "C:/Program Files/Google/Chrome/Application/chrome.exe";
-  var windowtitle     = "Google Chrome";
-  var winx        = 35;
-  var winy        = 9;
-  var winw        = 912;
-  var winh        = 1283;
+  var appname     = "kingsquest.exe";
+  var apppath     = "D:/KingsQuest/kingsquest.exe";
+  var windowtitle     = "KingsQuest";
+  var winx        = 80;
+  var winy        = 50;
+  var winw        = 640;
+  var winh        = 400;
   var outx = { value: 0 };
   var outy = { value: 0 };
   var i = 0;
@@ -183,20 +181,13 @@ function Recorded_001()
   // Take focus before any GetPosXY / WaitBitmap / key or text input.
   Screen_SetFocus(appname, windowtitle);
   Sleep(200);
-  // Tighter match reduces false positives on small placeholder text (Email/Password).
+  // Tighter match reduces false positives on small placeholder / icon crops.
   Screen_SetBmpFindCFG(8, 25);
   Sleep(300);
 
   var actions = [
-    { type: "wait", bmp: "rec_001.png", timeoutms: 10000, intervalms: 500 },
-    { type: "click", bmp: "rec_002.png", x: 176, y: 573 },
-    { type: "text", value: "abraham@imtlazarus.com" },
-    { type: "click", bmp: "rec_003.png", x: 177, y: 635 },
-    { type: "text", value: "IMTLazarus3010?" },
-    { type: "click", bmp: "rec_004.png", x: 296, y: 693 },
-    { type: "wait", bmp: "rec_005.png", timeoutms: 15000, intervalms: 500 },
-    { type: "click", bmp: "rec_005.png", x: 892, y: 114 },
-    { type: "click", bmp: "rec_006.png", x: 890, y: 21 }
+    { type: "text", value: " " },
+    { type: "click", bmp: "rec_001.png", x: 129, y: 211 }
   ];
 
   for(i = 0; i < actions.length; i++)
@@ -227,7 +218,7 @@ function Recorded_001()
               if(dy < 0) dy = -dy;
               if((dx > 120) || (dy > 120))
                 {
-                  Console_Printf("[Tests] WARN %s bmp hit far from layout (dx=%d dy=%d at %d,%d) — using layout %d,%d\n",
+                  Console_Printf("[Tests] WARN %s bmp hit far from layout (dx=%d dy=%d at %d,%d) _ using layout %d,%d\n",
                                 actions[i].bmp, dx, dy, outx.value, outy.value, expx, expy);
                   outx.value = expx;
                   outy.value = expy;
@@ -242,7 +233,7 @@ function Recorded_001()
                   outy.value = layoutwiny.value + actions[i].y;
                   status = 0;
                   foundby = "layout";
-                  Console_Printf("[Tests] WARN %s not found — layout fallback %d,%d\n", actions[i].bmp, outx.value, outy.value);
+                  Console_Printf("[Tests] WARN %s not found _ layout fallback %d,%d\n", actions[i].bmp, outx.value, outy.value);
                 }
             }
           if(status == 0)
@@ -309,9 +300,194 @@ function Recorded_001()
   Console_Printf("[Tests] End %s / %s\n", scriptname, session);
 }
 
+function Recorded_002()
+{
+  var scriptname  = GetNameScript();
+  var session     = "Recorded_002";
+  var appname     = "kingsquest.exe";
+  var apppath     = "D:/KingsQuest/kingsquest.exe";
+  var windowtitle     = "KingsQuest";
+  var winx        = 80;
+  var winy        = 50;
+  var winw        = 640;
+  var winh        = 400;
+  var outx = { value: 0 };
+  var outy = { value: 0 };
+  var i = 0;
+  var status = 1;
+  var stepresult = "PASS";
+  var stepdesc = "";
+  var catalogpath = "";
+  var listloaded = false;
+
+  Console_Printf("[Tests] Start %s / %s\n", scriptname, session);
+
+  if(!EvidenceStart(scriptname))
+    {
+      Console_Printf("[Tests] FAIL EvidenceStart/FileCSV\n");
+      return;
+    }
+  Console_Printf("[Tests] Evidence CSV %s\n", FileCSV_GetPath());
+
+  catalogpath = GetPathScript() + ListTestFileName(scriptname);
+  if(IsItExists(catalogpath))
+    {
+      if(TraceTests_Load(catalogpath))
+        {
+          listloaded = true;
+          EvidenceAdd("", "TraceTests_Load", "PASS");
+          Console_Printf("[Tests] ListTest loaded %s\n", catalogpath);
+        }
+       else
+        {
+          EvidenceAdd("", "TraceTests_Load", "FAIL");
+          Console_Printf("[Tests] FAIL TraceTests_Load %s\n", catalogpath);
+        }
+    }
+   else
+    {
+      EvidenceAdd("", "TraceTests_Load", "SKIP");
+      Console_Printf("[Tests] ListTest not found (optional) %s\n", catalogpath);
+    }
+
+  // Application is started/focused from main() via EnsureApplication_<app>() before this test.
+  // Re-apply geometry captured at SelectApp (safe if Ensure already did it).
+  Screen_SetPosition(appname, windowtitle, winx, winy);
+  Screen_Resize(appname, windowtitle, winw, winh);
+  Sleep(200);
+  // Take focus before any GetPosXY / WaitBitmap / key or text input.
+  Screen_SetFocus(appname, windowtitle);
+  Sleep(200);
+  // Tighter match reduces false positives on small placeholder / icon crops.
+  Screen_SetBmpFindCFG(8, 25);
+  Sleep(300);
+
+  var actions = [
+    { type: "key", value: "DOWN ARROW" },
+    { type: "key", value: "RIGHT ARROW" },
+    { type: "key", value: "LEFT ARROW" },
+    { type: "key", value: "LEFT ARROW" },
+    { type: "key", value: "LEFT ARROW" },
+    { type: "key", value: "UP ARROW" },
+    { type: "text", value: "opeb" },
+    { type: "key", value: "BACKSPACE" },
+    { type: "text", value: " door" },
+    { type: "key", value: "ENTER" }
+  ];
+
+  for(i = 0; i < actions.length; i++)
+    {
+      Screen_SetFocus(appname, windowtitle);
+      Sleep(120);
+      stepresult = "PASS";
+      stepdesc = actions[i].type;
+
+      if(actions[i].type == "click")
+        {
+          var foundby = "bmp";
+          outx = { value: 0 };
+          outy = { value: 0 };
+          stepdesc = "click " + actions[i].bmp;
+          status = Screen_GetPosXY(appname, windowtitle, actions[i].bmp, outx, outy, __qa_timeout_ms);
+          var layoutwinx = { value: 0 };
+          var layoutwiny = { value: 0 };
+          var havewin = (Screen_GetPosXY(appname, windowtitle, layoutwinx, layoutwiny, __qa_timeout_ms) == 0);
+          // Reject false-positive bitmap hits far from the recorded layout anchor.
+          if((status == 0) && havewin)
+            {
+              var expx = layoutwinx.value + actions[i].x;
+              var expy = layoutwiny.value + actions[i].y;
+              var dx = outx.value - expx;
+              var dy = outy.value - expy;
+              if(dx < 0) dx = -dx;
+              if(dy < 0) dy = -dy;
+              if((dx > 120) || (dy > 120))
+                {
+                  Console_Printf("[Tests] WARN %s bmp hit far from layout (dx=%d dy=%d at %d,%d) _ using layout %d,%d\n",
+                                actions[i].bmp, dx, dy, outx.value, outy.value, expx, expy);
+                  outx.value = expx;
+                  outy.value = expy;
+                  foundby = "layout-sanity";
+                }
+            }
+          if(status != 0)
+            {
+              if(havewin)
+                {
+                  outx.value = layoutwinx.value + actions[i].x;
+                  outy.value = layoutwiny.value + actions[i].y;
+                  status = 0;
+                  foundby = "layout";
+                  Console_Printf("[Tests] WARN %s not found _ layout fallback %d,%d\n", actions[i].bmp, outx.value, outy.value);
+                }
+            }
+          if(status == 0)
+            {
+              Screen_SetFocus(appname, windowtitle);
+              Sleep(80);
+              InpSim_Mouse_Click(outx.value, outy.value);
+              Console_Printf("[Tests] Click %s at %d,%d (%s)\n", actions[i].bmp, outx.value, outy.value, foundby);
+              Sleep(600);
+            }
+           else
+            {
+              stepresult = "FAIL";
+              Console_Printf("[Tests] FAIL find %s\n", actions[i].bmp);
+              EvidenceAdd(i + 1, stepdesc, stepresult);
+              if(listloaded) TraceTests_DeleteAll();
+              EvidenceEnd();
+              Console_Printf("[Tests] FAIL %s / %s (Screen_GetPosXY)\n", scriptname, session);
+              return;
+            }
+        }
+      else if(actions[i].type == "wait")
+        {
+          stepdesc = "wait " + actions[i].bmp;
+          if(Screen_WaitBitmap(appname, windowtitle, actions[i].bmp, __qa_timeout_ms, actions[i].intervalms))
+            {
+              Console_Printf("[Tests] PASS wait %s\n", actions[i].bmp);
+            }
+           else
+            {
+              stepresult = "FAIL";
+              Console_Printf("[Tests] FAIL wait %s (timeout)\n", actions[i].bmp);
+              EvidenceAdd(i + 1, stepdesc, stepresult);
+              if(listloaded) TraceTests_DeleteAll();
+              EvidenceEnd();
+              Console_Printf("[Tests] FAIL %s / %s (Screen_WaitBitmap)\n", scriptname, session);
+              return;
+            }
+        }
+      else if(actions[i].type == "text")
+        {
+          stepdesc = "text";
+          Screen_SetFocus(appname, windowtitle);
+          Sleep(150);
+          InpSim_Key_ClickByText(actions[i].value, 40);
+          Console_Printf("[Tests] Type text (%d chars)\n", actions[i].value.length);
+          Sleep(250);
+        }
+      else if(actions[i].type == "key")
+        {
+          stepdesc = "key " + actions[i].value;
+          Screen_SetFocus(appname, windowtitle);
+          Sleep(100);
+          InpSim_Key_ClickByLiteral(actions[i].value, 40);
+          Console_Printf("[Tests] Key %s\n", actions[i].value);
+          Sleep(200);
+        }
+
+      EvidenceAdd(i + 1, stepdesc, stepresult);
+    }
+
+  if(listloaded) TraceTests_DeleteAll();
+  EvidenceEnd();
+  Console_Printf("[Tests] End %s / %s\n", scriptname, session);
+}
 
 function main()
 {
-  if(!EnsureApplication_chrome_exe()) return;
+  if(!EnsureApplication_kingsquest_exe()) return;
   Recorded_001();
+  Recorded_002();
 }

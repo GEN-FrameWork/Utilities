@@ -18,7 +18,7 @@ project(xtracemonitor)
 # --------------------------------------------------------------------
 # features/Defines
 
-#option(DEBUG_FEATURE                                            "Debug mode"                                              ON )
+option(DEBUG_FEATURE                                            "Debug mode"                                              ON )
 #option(XMEMORY_CONTROL_FEATURE                                  "XMemory Control"                                         ON )
 
 option(LINUX_X11_FEATURE                                        "Linux X11"                                               ON )

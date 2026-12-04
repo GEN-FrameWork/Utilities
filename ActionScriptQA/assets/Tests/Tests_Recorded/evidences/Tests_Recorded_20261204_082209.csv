@@ -1,0 +1,4 @@
+ID;Description;Result
+;TraceTests_Load;SKIP
+1;text;PASS
+2;click rec_001.png;PASS
