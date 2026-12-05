@@ -229,6 +229,11 @@ bool TRANSLATESCAN::AppProc_Ini()
                 {
                   modifierview = true;
                 }
+
+              if(!param->Compare(TRANSLATESCAN_EXECMODIFIER_HELP, false))
+                {
+                  modifierhelp = true;
+                }
             }
           else if(operationdir.IsEmpty())
             {
@@ -329,6 +334,17 @@ bool TRANSLATESCAN::AppProc_FirstUpdate()
   
   //--------------------------------------------------------------------------------------------------
 
+  // No args, HELP, or modifiers without a recognized command → print usage and exit.
+  const bool noparams = (!GetExecParams() || !GetExecParams()->GetSize());
+  if(noparams || modifierhelp || !hasexecmodifier)
+    {
+      ShowHelp();
+      SetExitType(APPFLOWBASE_EXITTYPE_BY_APPLICATION);
+      return true;
+    }
+
+  //--------------------------------------------------------------------------------------------------
+
   Show_AllStatus();
 
   //--------------------------------------------------------------------------------------------------
@@ -339,18 +355,13 @@ bool TRANSLATESCAN::AppProc_FirstUpdate()
       return false;
     }
 
-  if(hasexecmodifier)
-    {
-      bool done = RunExecModifier();
+  {
+    bool done = RunExecModifier();
 
-      SetExitType(done ? APPFLOWBASE_EXITTYPE_BY_APPLICATION : APPFLOWBASE_EXITTYPE_BY_SERIOUSERROR);
+    SetExitType(done ? APPFLOWBASE_EXITTYPE_BY_APPLICATION : APPFLOWBASE_EXITTYPE_BY_SERIOUSERROR);
 
-      // Do not redraw the status screen: it would clear the modifier progress lines.
-    }
-  else
-    {
-      Show_AllStatus();
-    }
+    // Do not redraw the status screen: it would clear the modifier progress lines.
+  }
 
   //--------------------------------------------------------------------------------------------------
   
@@ -594,6 +605,38 @@ bool TRANSLATESCAN::Show_AllStatus()
 }
 
 
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool TRANSLATESCAN::ShowHelp()
+* @brief      Prints command-line usage (all available commands) to the console.
+* @ingroup    APPLICATION
+*
+*---------------------------------------------------------------------------------------------------------------------*/
+bool TRANSLATESCAN::ShowHelp()
+{
+  if(!console) return false;
+
+  console->Printf(_L("\n"));
+  console->Printf(_L("TranslateScan - usage\n"));
+  console->Printf(_L("\n"));
+  console->Printf(_L("  translatescan <command> [directory]\n"));
+  console->Printf(_L("\n"));
+  console->Printf(_L("Commands:\n"));
+  console->Printf(_L("  GEN [dir]                      Translate GEN internal strings (GEN_TL catalogue).\n"));
+  console->Printf(_L("  APP [dir]                      Translate application _L/FL strings (app catalogue).\n"));
+  console->Printf(_L("  VIEW [dir]                     List/classify _L, NL and FL literals (read-only).\n"));
+  console->Printf(_L("  ADDLNG=<code> GEN|APP [dir]    Add language <code> (ISO 639-1, e.g. eu) to GEN or APP.\n"));
+  console->Printf(_L("  HELP                           Show this help.\n"));
+  console->Printf(_L("\n"));
+  console->Printf(_L("Notes:\n"));
+  console->Printf(_L("  [dir] defaults to the current working directory when omitted.\n"));
+  console->Printf(_L("  With no arguments, this help is shown and the program exits.\n"));
+  console->Printf(_L("\n"));
+
+  return true;
+}
+
+
 
 
 /**-------------------------------------------------------------------------------------------------------------------
@@ -783,7 +826,7 @@ bool TRANSLATESCAN::RunExecModifier()
     {
       if(addlngcodealpha2.IsEmpty())
         {
-          XTRACE_PRINTCOLOR(XTRACE_COLOR_RED, NL("ADDLNG requires ADDLNG=<codealpha2> (example: ADDLNG=eu)."));
+          XTRACE_PRINTCOLOR(XTRACE_COLOR_RED, _L("ADDLNG requires ADDLNG=<codealpha2> (example: ADDLNG=eu)."));
           return false;
         }
 
@@ -799,7 +842,7 @@ bool TRANSLATESCAN::RunExecModifier()
           return manager->Operation_AddLanguageGEN(operationdir, addlngcodealpha2);
         }
 
-      XTRACE_PRINTCOLOR(XTRACE_COLOR_RED, NL("ADDLNG requires GEN or APP together with the working directory."));
+      XTRACE_PRINTCOLOR(XTRACE_COLOR_RED, _L("ADDLNG requires GEN or APP together with the working directory."));
       return false;
     }
 
@@ -850,6 +893,7 @@ void TRANSLATESCAN::Clean()
   modifierapp                 = false;
   modifierview                = false;
   modifieraddlng              = false;
+  modifierhelp                = false;
   addlngcodealpha2.Empty();
 }
 

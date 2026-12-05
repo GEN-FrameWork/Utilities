@@ -90,6 +90,7 @@ enum TRANSLATESCANTASKID
 #define TRANSLATESCAN_EXECMODIFIER_APP            NL("APP")
 #define TRANSLATESCAN_EXECMODIFIER_VIEW           NL("VIEW")
 #define TRANSLATESCAN_EXECMODIFIER_ADDLNG         NL("ADDLNG")
+#define TRANSLATESCAN_EXECMODIFIER_HELP           NL("HELP")
 
 
 
@@ -132,6 +133,7 @@ class TRANSLATESCAN : public APPFLOWCONSOLE, public XOBSERVER, public XFSMACHINE
     TRANSLATESCAN_MANAGER*                      GetManager                          ();
 
     bool                                        Show_AllStatus                      ();
+    bool                                        ShowHelp                            ();
 
     bool                                        ModifierGEN_IsActive                ();
     bool                                        ModifierAPP_IsActive                ();
@@ -160,6 +162,7 @@ class TRANSLATESCAN : public APPFLOWCONSOLE, public XOBSERVER, public XFSMACHINE
     bool                                        modifierapp;
     bool                                        modifierview;
     bool                                        modifieraddlng;
+    bool                                        modifierhelp;
     XSTRING                                     addlngcodealpha2;
 
 };
