@@ -4459,6 +4459,12 @@ bool XTRACEMONITOR::ApplyColorTheme_RefreshChrome(bool light)
   UI_LAYOUT* chrome = GEN_USERINTERFACE.Layouts_Get(NL("chrome"));
   if(!chrome) return false;
 
+  // App-level Light/Dark focus-frame color (GEN stores both; active color follows this theme).
+  if(GetMainScreen() && GetMainScreen()->GetCFGChromes())
+    {
+      GetMainScreen()->GetCFGChromes()->ApplyFocusFrameTheme(light);
+    }
+
   // Chrome caption bar (= Windows custom chrome toolbar) matches the app page in every scheme.
   // Opaque page fill so SVG soft edges never composite onto a leftover black AnimBackdrop plate.
   // UI_COLOR CSV 4th field is alpha PERCENT (0-100), not 0-255.
@@ -4892,7 +4898,7 @@ bool XTRACEMONITOR::UserInterface_ElementSelected(UI_ELEMENT* element)
                                                   #else
                                                   if(GetMainScreen())
                                                     {
-                                                      // Toggle grow _ restore (same contract as UI_System / WindowChromes).
+                                                      // Toggle grow _ restore (same contract as UI_System / GraphicsFormats).
                                                       if(GetMainScreen()->IsClientSizeAtMaximum())
                                                             GetMainScreen()->Maximize(false);
                                                        else GetMainScreen()->Maximize(true);
@@ -5061,6 +5067,18 @@ bool XTRACEMONITOR::UserInterface_CFGChromes(GRPSCREEN* screen)
   // Default bundle: ui_layouts/defaultwindowschromes.zip (layout name "chrome").
   // Auto-hide off: caption stays visible (no automatic hide / unhide cycle).
   cfgchromes.SetCustomAutoHide(0);
+
+  // 1px client focus frame while the window has mouse/keyboard focus.
+  // Temporary probe: same red for Light and Dark (20% less intensity than pure red).
+  cfgchromes.SetFocusFrameActive(true);
+  cfgchromes.SetFocusFrameColorLight(204, 0, 0, 255);
+  cfgchromes.SetFocusFrameColorDark(204, 0, 0, 255);
+
+  {
+    XTRACEMONITOR_CFG& cfgtheme = XTRACEMONITOR_CFG::GetInstance(false);
+    const bool light = (cfgtheme.ResolveColorTheme(cfgtheme.GetColorTheme()) == XTRACEMONITOR_CFG_COLORTHEME_LIGHT);
+    cfgchromes.ApplyFocusFrameTheme(light);
+  }
 
   #else
 

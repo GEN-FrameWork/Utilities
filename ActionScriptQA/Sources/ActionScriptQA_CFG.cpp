@@ -137,7 +137,7 @@ bool ACTIONSCRIPTQA_CFG::DoVariableMapping()
   AddRemark(ACTIONSCRIPTQACFG_SECTION_SCRIPTRECORD, NL("--------------------------------------------------------------------------------------------------------------------------------------------"), 0, 1);
   AddRemark(ACTIONSCRIPTQACFG_SECTION_SCRIPTRECORD, NL(" Script recorder section of configuration"), 0, 2);
 
-  AddValue(XFILECFG_VALUETYPE_STRING , ACTIONSCRIPTQACFG_SECTION_SCRIPTRECORD, ACTIONSCRIPTQACFG_SCRIPTRECORD_OUTPUT   , &scriptrecord_outputscript   , NL("Output .js under Tests/<base>/")  , APPFLOW_CFG_DEFAULT_REMARK_COLUMN);
+  AddValue(XFILECFG_VALUETYPE_STRING , ACTIONSCRIPTQACFG_SECTION_SCRIPTRECORD, ACTIONSCRIPTQACFG_SCRIPTRECORD_OUTPUT   , &scriptrecord_outputscript   , NL("Capture prefix → Tests/<prefix>/<prefix>001.js")  , APPFLOW_CFG_DEFAULT_REMARK_COLUMN);
   AddValue(XFILECFG_VALUETYPE_STRING , ACTIONSCRIPTQACFG_SECTION_SCRIPTRECORD, ACTIONSCRIPTQACFG_SCRIPTRECORD_BMPPREFIX, &scriptrecord_bitmapprefix   , NL("Bitmap file name prefix")         , APPFLOW_CFG_DEFAULT_REMARK_COLUMN);
   AddValue(XFILECFG_VALUETYPE_INT    , ACTIONSCRIPTQACFG_SECTION_SCRIPTRECORD, ACTIONSCRIPTQACFG_SCRIPTRECORD_CAPTUREW , &scriptrecord_capturewidth   , NL("Capture width (pixels)")          , APPFLOW_CFG_DEFAULT_REMARK_COLUMN);
   AddValue(XFILECFG_VALUETYPE_INT    , ACTIONSCRIPTQACFG_SECTION_SCRIPTRECORD, ACTIONSCRIPTQACFG_SCRIPTRECORD_CAPTUREH , &scriptrecord_captureheight  , NL("Capture height (pixels)")         , APPFLOW_CFG_DEFAULT_REMARK_COLUMN);
@@ -185,7 +185,7 @@ bool ACTIONSCRIPTQA_CFG::DoDefault()
   log_maxsize                           = 3000;
   log_reductionpercent                  = 10;
 
-  scriptrecord_outputscript             = NL("Tests_Recorded.js");
+  scriptrecord_outputscript             = NL("Tests_Recorded");
   scriptrecord_bitmapprefix             = NL("rec_");
   scriptrecord_capturewidth             = 96;
   scriptrecord_captureheight            = 32;

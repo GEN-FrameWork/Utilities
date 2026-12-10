@@ -124,7 +124,10 @@ enum ACTIONSCRIPTQA_SCRIPTRECORD_STEPTYPE
   ACTIONSCRIPTQA_SCRIPTRECORD_STEP_CLICK = 0 ,
   ACTIONSCRIPTQA_SCRIPTRECORD_STEP_WAIT      ,
   ACTIONSCRIPTQA_SCRIPTRECORD_STEP_TEXT      ,
-  ACTIONSCRIPTQA_SCRIPTRECORD_STEP_KEY       ,
+  ACTIONSCRIPTQA_SCRIPTRECORD_STEP_KEY       ,  // F1: tap (press+release). F2 legacy.
+  ACTIONSCRIPTQA_SCRIPTRECORD_STEP_KEYDOWN   ,  // F2 timed: key down (hold until KEYUP)
+  ACTIONSCRIPTQA_SCRIPTRECORD_STEP_KEYUP     ,  // F2 timed: key up
+  ACTIONSCRIPTQA_SCRIPTRECORD_STEP_MOVE      ,  // timed: mouse move (layout coords)
 };
 
 
@@ -139,6 +142,7 @@ class ACTIONSCRIPTQA_SCRIPTRECORD_STEP
     XSTRING                         text;          // typed text or key literal (ENTER, TAB, ...)
     int                             layoutx;
     int                             layouty;
+    XDWORD                          delayms;       // wall-clock wait before this step (F4 timed)
 };
 
 
@@ -149,6 +153,7 @@ class ACTIONSCRIPTQA_SCRIPTRECORD_SESSION
                                    ~ACTIONSCRIPTQA_SCRIPTRECORD_SESSION ();
 
     XDWORD                          id;
+    bool                            timed;         // Timed_NNN vs Recorded_NNN
     XSTRING                         appname;
     XPATH                           apppath;
     XSTRING                         windowtitle;
@@ -194,18 +199,28 @@ class ACTIONSCRIPTQA : public APPFLOWCONSOLE, public XOBSERVER, public XFSMACHIN
     bool                            Test_LoadAndRun                     (XSTRING& scriptentry);
 
     bool                            ScriptRecord_IsActive               ();
-    bool                            ScriptRecord_Toggle                 ();
-    bool                            ScriptRecord_ClearRecorded          ();
+    bool                            ScriptRecord_StartOrNewSession      (bool timed);   // F1 / F2
+    bool                            ScriptRecord_FinishSave             ();             // F3 / ESC
+    bool                            ScriptRecord_FinishDiscard          ();             // F4
+    bool                            ScriptRecord_ExecCaptureSequence    ();             // F8
+    bool                            ScriptRecord_ReleaseAfterRecord     ();
     bool                            ScriptRecord_EnsureInputDevices     ();
     bool                            ScriptRecord_Update                 ();
-    bool                            ScriptRecord_UpdateKeys             ();
+    bool                            ScriptRecord_UpdateKeys             (bool holdsonly = false);
+    bool                            ScriptRecord_AnyKeyEdgeHeld         ();
+    bool                            ScriptRecord_IsTargetInteractionActive(int cursorx, int cursory, bool havecursor);
     bool                            ScriptRecord_SelectApp              (int screenx, int screeny);
+    bool                            ScriptRecord_RefreshCapturedGeometry();
     bool                            ScriptRecord_ParkCursorBottomRight  (int& outx, int& outy);
     bool                            ScriptRecord_HotkeyCapture          (ACTIONSCRIPTQA_SCRIPTRECORD_STEPTYPE steptype);
     bool                            ScriptRecord_VerifyAndAct           (ACTIONSCRIPTQA_SCRIPTRECORD_STEPTYPE steptype, XSTRING& bmpname, int layoutx, int layouty, int anchordesktopx, int anchordesktopy);
     bool                            ScriptRecord_CaptureClick           (int screenx, int screeny, ACTIONSCRIPTQA_SCRIPTRECORD_STEPTYPE steptype);
     bool                            ScriptRecord_FlushText              (bool writescript = true);
-    bool                            ScriptRecord_AddKeyLiteral          (XCHAR* literal);
+    bool                            ScriptRecord_AddKeyLiteral          (XCHAR* literal); // F1 tap
+    bool                            ScriptRecord_AddKeyEdge             (XCHAR* literal, bool keydown, int buttonid = -1); // F2 press/release
+    bool                            ScriptRecord_AddMove                (int screenx, int screeny);
+    XDWORD                          ScriptRecord_TakeDelayMs            ();
+    XQWORD                          ScriptRecord_NowMs                  ();
     bool                            ScriptRecord_WriteScript            ();
     bool                            ScriptRecord_WriteCommonHelpers     (XFILETXT& file);
     bool                            ScriptRecord_WriteEnsureApplicationForApp(XFILETXT& file, XSTRING& appname, XPATH& apppath, XSTRING& windowtitle, XSTRING& appkey, int winx, int winy, int winw, int winh);
@@ -221,13 +236,18 @@ class ACTIONSCRIPTQA : public APPFLOWCONSOLE, public XOBSERVER, public XFSMACHIN
     void                            ScriptRecord_BrowserWindowTitle     (XSTRING& appname, XPATH& apppath, XSTRING& windowtitle);
     void                            ScriptRecord_AddJSVarString         (XFILETXT& file, XCHAR* varname, XSTRING& value);
     bool                            ScriptRecord_GetRecordedBaseName    (XSTRING& basename);
+    bool                            ScriptRecord_FormatSequencedName    (XSTRING& outname, XDWORD sequence);
     bool                            ScriptRecord_ResolveScriptPath      (XPATH& xpath);
+    bool                            ScriptRecord_FindNextFileSequence   (XDWORD& outsequence);
+    bool                            ScriptRecord_ShouldWriteEnsureApplication();
     bool                            ScriptRecord_PrepareRecordedLayout  ();
     bool                            ScriptRecord_Reset                  ();
     bool                            ScriptRecord_PrepareExisting        ();
     void                            ScriptRecord_Print                  (XCHAR* mask, ...);
     void                            ScriptRecord_PathForScript          (XPATH& path);
     void                            ScriptRecord_EscapeForJS            (XSTRING& source, XSTRING& target);
+    bool                            ScriptRecord_NewSessionInScript     ();
+    bool                            ScriptRecord_EraseCurrentScriptFile ();
 
     void                            Clean                               ();
 
@@ -240,11 +260,14 @@ class ACTIONSCRIPTQA : public APPFLOWCONSOLE, public XOBSERVER, public XFSMACHIN
     bool                            scriptsautorundone;
 
     bool                            scriptrecord_active;
+    bool                            scriptrecord_timed;            // F2 wall-clock mode (vs F1)
     bool                            scriptrecord_appselected;
+    bool                            scriptrecord_targetactivewas;  // last IsTargetInteractionActive (for pause log + delay reset)
     bool                            scriptrecord_mousewasdown;
     bool                            scriptrecord_rbuttonwasdown;
     bool                            scriptrecord_hotkeybusy;
     bool                            scriptrecord_btnwasdown[INPBUTTON_ID_LAST];
+    XQWORD                          scriptrecord_holdtick[INPBUTTON_ID_LAST]; // independent hold clock (not steptimer)
     XSTRING                         scriptrecord_textpending;
     XSTRING                         scriptrecord_appname;
     XPATH                           scriptrecord_apppath;
@@ -253,14 +276,19 @@ class ACTIONSCRIPTQA : public APPFLOWCONSOLE, public XOBSERVER, public XFSMACHIN
     int                             scriptrecord_winy;
     int                             scriptrecord_winw;
     int                             scriptrecord_winh;
+    int                             scriptrecord_lastcursorx;
+    int                             scriptrecord_lastcursory;
     void*                           scriptrecord_windowhandle;
+    XTIMER*                         scriptrecord_steptimer;
     XVECTOR<ACTIONSCRIPTQA_SCRIPTRECORD_STEP*> scriptrecord_steps;
     XVECTOR<XSTRING*>               scriptrecord_existinglines;
     XVECTOR<ACTIONSCRIPTQA_SCRIPTRECORD_SESSION*> scriptrecord_sessions;
     XVECTOR<XSTRING*>               scriptrecord_ensurekeyswritten;
     bool                            scriptrecord_readymapwritten;
     XDWORD                          scriptrecord_sessionindex;
+    XDWORD                          scriptrecord_timedsessionindex;
     XDWORD                          scriptrecord_nextbitmapindex;
+    XDWORD                          scriptrecord_filesequence;     // Name001.js → 1, Name002.js → 2, ...
 };
 
 #pragma endregion

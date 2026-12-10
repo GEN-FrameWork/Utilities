@@ -1,0 +1,77 @@
+ID;Description;Result
+;TraceTests_Load;SKIP
+1;keydown LEFT ARROW;PASS
+2;keyup LEFT ARROW;PASS
+3;keydown UP ARROW;PASS
+4;keyup UP ARROW;PASS
+5;keydown LEFT ARROW;PASS
+6;keyup LEFT ARROW;PASS
+7;keydown DOWN ARROW;PASS
+8;keyup DOWN ARROW;PASS
+9;text;PASS
+10;text;PASS
+11;text;PASS
+12;text;PASS
+13;keydown SPACEBAR;PASS
+14;keyup SPACEBAR;PASS
+15;text;PASS
+16;text;PASS
+17;text;PASS
+18;text;PASS
+19;keydown ENTER;PASS
+20;keyup ENTER;PASS
+21;keydown ENTER;PASS
+22;keyup ENTER;PASS
+23;text;PASS
+24;text;PASS
+25;text;PASS
+26;text;PASS
+27;keydown SPACEBAR;PASS
+28;keyup SPACEBAR;PASS
+29;text;PASS
+30;text;PASS
+31;text;PASS
+32;text;PASS
+33;keydown ENTER;PASS
+34;keyup ENTER;PASS
+35;keydown ENTER;PASS
+36;keyup ENTER;PASS
+37;keydown UP ARROW;PASS
+38;keyup UP ARROW;PASS
+39;keydown UP ARROW;PASS
+40;keyup UP ARROW;PASS
+41;text;PASS
+42;text;PASS
+43;text;PASS
+44;text;PASS
+45;keydown SPACEBAR;PASS
+46;keyup SPACEBAR;PASS
+47;text;PASS
+48;text;PASS
+49;text;PASS
+50;text;PASS
+51;keydown ENTER;PASS
+52;keyup ENTER;PASS
+53;keydown ENTER;PASS
+54;keyup ENTER;PASS
+55;text;PASS
+56;text;PASS
+57;text;PASS
+58;keydown SPACEBAR;PASS
+59;keyup SPACEBAR;PASS
+60;text;PASS
+61;text;PASS
+62;text;PASS
+63;text;PASS
+64;text;PASS
+65;text;PASS
+66;keydown ENTER;PASS
+67;keyup ENTER;PASS
+68;keydown ENTER;PASS
+69;keyup ENTER;PASS
+70;keydown UP ARROW;PASS
+71;keyup UP ARROW;PASS
+72;keydown LEFT ARROW;PASS
+73;keyup LEFT ARROW;PASS
+74;keydown LEFT ARROW;PASS
+75;keyup LEFT ARROW;PASS

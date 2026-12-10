@@ -105,6 +105,7 @@
 #include "Script_Language_Lua.h"
 #include "Script_Language_Javascript.h"
 #include "Script_Lib_Console.h"
+#include "Script_Cache.h"
 
 #include "GRPFactory.h"
 #include "GRPScreen.h"
@@ -238,9 +239,10 @@ ACTIONSCRIPTQA::~ACTIONSCRIPTQA()
 * --------------------------------------------------------------------------------------------------------------------*/
 ACTIONSCRIPTQA_SCRIPTRECORD_STEP::ACTIONSCRIPTQA_SCRIPTRECORD_STEP()
 {
-  type    = ACTIONSCRIPTQA_SCRIPTRECORD_STEP_CLICK;
-  layoutx = 0;
-  layouty = 0;
+  type     = ACTIONSCRIPTQA_SCRIPTRECORD_STEP_CLICK;
+  layoutx  = 0;
+  layouty  = 0;
+  delayms  = 0;
 }
 
 
@@ -267,11 +269,12 @@ ACTIONSCRIPTQA_SCRIPTRECORD_STEP::~ACTIONSCRIPTQA_SCRIPTRECORD_STEP()
 * --------------------------------------------------------------------------------------------------------------------*/
 ACTIONSCRIPTQA_SCRIPTRECORD_SESSION::ACTIONSCRIPTQA_SCRIPTRECORD_SESSION()
 {
-  id   = 0;
-  winx = 0;
-  winy = 0;
-  winw = 0;
-  winh = 0;
+  id    = 0;
+  timed = false;
+  winx  = 0;
+  winy  = 0;
+  winw  = 0;
+  winh  = 0;
 }
 
 
@@ -570,6 +573,12 @@ bool ACTIONSCRIPTQA::AppProc_End()
       xtimerscriptrun = NULL;
     }
 
+  if(scriptrecord_steptimer)
+    {
+      GEN_XFACTORY.DeleteTimer(scriptrecord_steptimer);
+      scriptrecord_steptimer = NULL;
+    }
+
   if(xtimerupdateconsole)
     {
       GEN_XFACTORY.DeleteTimer(xtimerupdateconsole);
@@ -617,18 +626,40 @@ bool ACTIONSCRIPTQA::KeyValidSecuences(int key)
       if(console && console->KBHit())
         {
           int scancode = console->GetChar();
-          if(scancode == 0x3B) // F1
+          if(scancode == 0x3B) // F1 — capture without inter-input delays
             {
-              ScriptRecord_Toggle();
+              ScriptRecord_StartOrNewSession(false);
               return true;
             }
-          if((scancode == 0x3C) || (scancode == 0x3D)) // F2 / F3 — ScriptRecord_Update via INPDEVICE
+          if(scancode == 0x3C) // F2 — capture with wall-clock delays
+            {
+              ScriptRecord_StartOrNewSession(true);
+              return true;
+            }
+          if(scancode == 0x3D) // F3 — finish capture and write script
+            {
+              if(ScriptRecord_IsActive()) ScriptRecord_FinishSave();
+              return true;
+            }
+          if(scancode == 0x3E) // F4 — discard current capture script
+            {
+              if(ScriptRecord_IsActive()) ScriptRecord_FinishDiscard();
+              return true;
+            }
+          if((scancode == 0x3F) || (scancode == 0x40)) // F5 / F6 — INPDEVICE while capturing
             {
               return true;
             }
-          if(scancode == 0x3F) // F5
+          if(scancode == 0x42) // F8 — run capture sequence Name001..NameNNN
             {
-              ScriptRecord_ClearRecorded();
+              if(ScriptRecord_IsActive())
+                {
+                  ScriptRecord_Print(NL("[Tests Exec] Capture is ON — press F3 (save) or F4 (discard) first."));
+                }
+               else
+                {
+                  ScriptRecord_ExecCaptureSequence();
+                }
               return true;
             }
         }
@@ -643,7 +674,7 @@ bool ACTIONSCRIPTQA::KeyValidSecuences(int key)
     {
       case 0x20 : if(ScriptRecord_IsActive())
                     {
-                      ScriptRecord_Print(NL("[Tests Exec] Recording is ON — press ESC/F1 to finish before running scripts."));
+                      ScriptRecord_Print(NL("[Tests Exec] Capture is ON — F3 save / F4 discard before Space (ini list) or F8 (capture sequence)."));
                     }
                    else
                     {
@@ -651,10 +682,10 @@ bool ACTIONSCRIPTQA::KeyValidSecuences(int key)
                     }
                   break;
 
-      case 0x1B : // ESC: leave record mode first, then exit app
+      case 0x1B : // ESC: save+leave capture first, then exit app
                   if(ScriptRecord_IsActive())
                     {
-                      ScriptRecord_Toggle();
+                      ScriptRecord_FinishSave();
                     }
                    else
                     {
@@ -683,10 +714,21 @@ bool ACTIONSCRIPTQA::ExecScripts()
   void* inputfocus = NULL;
   if(console) console->Get_InputFocus(inputfocus);
 
+  // Keep the ASQ console out of the way so SetForegroundWindow / InpSim hit the target app.
+  if(console) console->Minimize();
+  GEN_XSLEEP.MilliSeconds(250);
+
   if(xtimerglobal)  
     {
       xtimerglobal->Reset();
     }
+
+  // F1/F4 rewrite Tests_Recorded.js in-process. SCRIPT_CACHE can still hold a prior Load
+  // (including a truncated mid-record write). Flush all before running so Space after
+  // finish never needs an ASQ restart.
+  #ifdef SCRIPT_CACHE_ACTIVE
+  GEN_SCRIPT_CACHE.Cache_DelAll();
+  #endif
 
   XVECTOR<XSTRING*>* listscripts = APPFLOW_CFG.Scripts_GetAll();
   if(listscripts)
@@ -703,6 +745,7 @@ bool ACTIONSCRIPTQA::ExecScripts()
 
   if(console)
     {
+      // Set_Focus restores from minimized (SW_RESTORE) then takes foreground.
       if(inputfocus) console->Set_InputFocus(inputfocus);
                 else console->Set_Focus();
     }
@@ -841,21 +884,40 @@ bool ACTIONSCRIPTQA::Test_LoadAndRun(XSTRING& scriptentry)
   SCRIPT::EliminateExtraChars(&entry);
   if(entry.IsEmpty()) return false;
 
-  XSTRING basename;
-  if(!Test_GetBaseName(entry, basename)) return false;
-
-  // Keep original extension from CFG entry when present; default to .js
+  // File stem may be sequenced (Tests_Recorded001); folder strips ≥3 trailing digits.
   XPATH   entrypath(entry);
+  XSTRING filestem;
   XSTRING nameext;
+  entrypath.GetNamefile(filestem);
   entrypath.GetNamefileExt(nameext);
+  if(filestem.IsEmpty()) filestem = entry.Get();
   if(nameext.IsEmpty())
     {
-      nameext = basename.Get();
+      nameext = filestem.Get();
       nameext += NL(".js");
     }
 
-  // Prefer assets/Tests/<base>/<file> (recorder layout). Fall back to assets/scripts/<file>
-  // so CFG entries still run if the Tests copy was deleted (F5) or not yet migrated.
+  XSTRING basename = filestem.Get();
+  {
+    int len = (int)basename.GetSize();
+    int i   = len - 1;
+    int ndigits = 0;
+    while(i >= 0)
+      {
+        XCHAR ch = basename.Get()[i];
+        if((ch < _C('0')) || (ch > _C('9'))) break;
+        ndigits++;
+        i--;
+      }
+    if((ndigits >= 3) && (i >= 0))
+      {
+        XSTRING folder;
+        for(int c=0; c<=i; c++) folder.Add(basename.Get()[c]);
+        if(!folder.IsEmpty()) basename = folder.Get();
+      }
+  }
+
+  // Prefer assets/Tests/<folder>/<file> (recorder layout). Fall back to assets/scripts/<file>.
   XPATH xpath;
   XPATH xpathscripts;
   bool  found = false;
@@ -911,7 +973,94 @@ bool ACTIONSCRIPTQA::Test_LoadAndRun(XSTRING& scriptentry)
 
   AdjustLibraries(script);
 
-  if(!script->Load(xpath))
+  // Recorder rewrites Tests_Recorded.js in-process. SCRIPT_CACHE keeps the first Load
+  // forever unless cleared — Space after F1/F4 would re-run a stale/truncated blob until
+  // ASQ restart. Always load the file currently on disk.
+  #ifdef SCRIPT_CACHE_ACTIVE
+  {
+    GEN_SCRIPT_CACHE.Cache_DelAll();
+    XPATH cachepath = xpath;
+    cachepath.Slash_Normalize(false);
+    GEN_SCRIPT_CACHE.Cache_Del(GEN_SCRIPT_CACHE.GenerateID(cachepath));
+    cachepath = xpath;
+    cachepath.Slash_Normalize(true);
+    GEN_SCRIPT_CACHE.Cache_Del(GEN_SCRIPT_CACHE.GenerateID(cachepath));
+  }
+  #endif
+
+  // Prefer native separators for CreateFile after in-process rewrite/rename.
+  xpath.Slash_Normalize(true);
+
+  bool loadedok = script->Load(xpath);
+  if(!loadedok)
+    {
+      // SCRIPT::Load can fail after F1/F4 (5MB read alloc, share lock, IsBinary size0).
+      // Bypass with a fresh XFILETXT and inject into the engine — file on disk is source of truth.
+      ScriptRecord_Print(NL("[Tests Exec] SCRIPT::Load failed — retrying direct disk read: %s"), xpath.Get());
+
+      XFILETXT direct;
+      if(direct.Open(xpath, true) && direct.ReadAllFile())
+        {
+          XSTRING* body = script->GetScript();
+          if(body)
+            {
+              body->Empty();
+              for(int c=0; c<direct.GetNLines(); c++)
+                {
+                  XSTRING* line = direct.GetLine(c);
+                  if(line) (*body) += line->Get();
+                  script->AddReturnByType();
+                }
+              loadedok = !body->IsEmpty();
+              if(loadedok)
+                {
+                  XPATH* spath = script->GetPath();
+                  if(spath) (*spath) = xpath.Get();
+                  xpath.GetNamefileExt(*script->GetNameScript());
+                  ScriptRecord_Print(NL("[Tests Exec] Direct disk read OK (%d lines, %d chars)."),
+                                     direct.GetNLines(), (int)body->GetSize());
+                }
+            }
+          direct.Close();
+        }
+       else
+        {
+          if(direct.IsOpen()) direct.Close();
+
+          XFILE* probe = GEN_XFACTORY.Create_File();
+          if(probe)
+            {
+              bool   exists = probe->Exist(xpath);
+              XQWORD size   = 0;
+              bool   opened = false;
+              #ifdef WINDOWS
+              DWORD  werr   = 0;
+              #endif
+              if(exists)
+                {
+                  opened = probe->Open(xpath, true);
+                  #ifdef WINDOWS
+                  if(!opened) werr = GetLastError();
+                  #endif
+                  if(opened)
+                    {
+                      size = probe->GetSize();
+                      probe->Close();
+                    }
+                }
+              #ifdef WINDOWS
+              ScriptRecord_Print(NL("[Tests Exec] Disk probe: exists=%d open=%d size=%llu GetLastError=%u"),
+                                 exists ? 1 : 0, opened ? 1 : 0, (unsigned long long)size, (unsigned)werr);
+              #else
+              ScriptRecord_Print(NL("[Tests Exec] Disk probe: exists=%d open=%d size=%llu"),
+                                 exists ? 1 : 0, opened ? 1 : 0, (unsigned long long)size);
+              #endif
+              GEN_XFACTORY.Delete_File(probe);
+            }
+        }
+    }
+
+  if(!loadedok)
     {
       ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_TESTS_CANNOT_LOAD), xpath.Get());
       UnSubscribeEvent(SCRIPT_XEVENT_TYPE_ERROR, script);
@@ -920,6 +1069,48 @@ bool ACTIONSCRIPTQA::Test_LoadAndRun(XSTRING& scriptentry)
       Test_RestoreDefaultGraphics();
       return false;
     }
+
+  XSTRING* loaded = script->GetScript();
+  if(!loaded || loaded->IsEmpty())
+    {
+      ScriptRecord_Print(NL("[Tests Exec] ERROR: loaded script is empty: %s"), xpath.Get());
+      UnSubscribeEvent(SCRIPT_XEVENT_TYPE_ERROR, script);
+      UnSubscribeEvent(SCRIPT_XEVENT_TYPE_BREAK, script);
+      GEN_DELETE script;
+      Test_RestoreDefaultGraphics();
+      return false;
+    }
+
+  if(loaded->Find(NL("function main"), false) == XSTRING_NOTFOUND)
+    {
+      ScriptRecord_Print(NL("[Tests Exec] ERROR: script has no function main() (truncated/incomplete write?): %s (%d chars)"),
+                         xpath.Get(), (int)loaded->GetSize());
+      UnSubscribeEvent(SCRIPT_XEVENT_TYPE_ERROR, script);
+      UnSubscribeEvent(SCRIPT_XEVENT_TYPE_BREAK, script);
+      GEN_DELETE script;
+      Test_RestoreDefaultGraphics();
+      return false;
+    }
+
+  {
+    int balance = 0;
+    XCHAR* p = loaded->Get();
+    for(XDWORD i=0; p && i<loaded->GetSize(); i++)
+      {
+        if(p[i] == _C('{')) balance++;
+        else if(p[i] == _C('}')) balance--;
+      }
+    if(balance != 0)
+      {
+        ScriptRecord_Print(NL("[Tests Exec] ERROR: unbalanced braces (%d) — refusing to run (likely truncated): %s"),
+                           balance, xpath.Get());
+        UnSubscribeEvent(SCRIPT_XEVENT_TYPE_ERROR, script);
+        UnSubscribeEvent(SCRIPT_XEVENT_TYPE_BREAK, script);
+        GEN_DELETE script;
+        Test_RestoreDefaultGraphics();
+        return false;
+      }
+  }
 
   ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_TESTS_RUNNING), xpath.Get());
   script->Run();
@@ -1100,24 +1291,32 @@ void ACTIONSCRIPTQA::Clean()
   script                      = NULL;
   scriptsautorundone          = false;
 
-  scriptrecord_active           = false;
-  scriptrecord_appselected      = false;
-  scriptrecord_mousewasdown     = false;
-  scriptrecord_rbuttonwasdown   = false;
-  scriptrecord_hotkeybusy       = false;
-  scriptrecord_windowhandle     = NULL;
-  scriptrecord_sessionindex     = 1;
-  scriptrecord_nextbitmapindex  = 1;
-  scriptrecord_readymapwritten  = false;
-  scriptrecord_winx             = 0;
-  scriptrecord_winy             = 0;
-  scriptrecord_winw             = 0;
-  scriptrecord_winh             = 0;
+  scriptrecord_active             = false;
+  scriptrecord_timed              = false;
+  scriptrecord_appselected        = false;
+  scriptrecord_targetactivewas    = false;
+  scriptrecord_mousewasdown       = false;
+  scriptrecord_rbuttonwasdown     = false;
+  scriptrecord_hotkeybusy         = false;
+  scriptrecord_windowhandle       = NULL;
+  scriptrecord_steptimer          = NULL;
+  scriptrecord_sessionindex       = 1;
+  scriptrecord_timedsessionindex  = 1;
+  scriptrecord_nextbitmapindex    = 1;
+  scriptrecord_filesequence       = 1;
+  scriptrecord_readymapwritten    = false;
+  scriptrecord_winx               = 0;
+  scriptrecord_winy               = 0;
+  scriptrecord_winw               = 0;
+  scriptrecord_winh               = 0;
+  scriptrecord_lastcursorx        = 0;
+  scriptrecord_lastcursory        = 0;
   scriptrecord_appname.Empty();
   scriptrecord_apppath.Empty();
   scriptrecord_windowtitle.Empty();
   scriptrecord_textpending.Empty();
   memset(scriptrecord_btnwasdown, 0, sizeof(scriptrecord_btnwasdown));
+  memset(scriptrecord_holdtick, 0, sizeof(scriptrecord_holdtick));
 }
 
 
@@ -1137,7 +1336,7 @@ bool ACTIONSCRIPTQA::ScriptRecord_IsActive()
 /**-------------------------------------------------------------------------------------------------------------------
 *
 * @fn         bool ACTIONSCRIPTQA::ScriptRecord_GetRecordedBaseName(XSTRING& basename)
-* @brief      Basename for the recorder output (default Tests_Recorded)
+* @brief      Capture sequence prefix from CFG outputscript (default Tests_Recorded)
 * @ingroup
 *
 * --------------------------------------------------------------------------------------------------------------------*/
@@ -1158,8 +1357,26 @@ bool ACTIONSCRIPTQA::ScriptRecord_GetRecordedBaseName(XSTRING& basename)
 
 /**-------------------------------------------------------------------------------------------------------------------
 *
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_FormatSequencedName(XSTRING& outname, XDWORD sequence)
+* @brief      NameNNN.js from capture prefix + 1-based sequence
+* @ingroup
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+bool ACTIONSCRIPTQA::ScriptRecord_FormatSequencedName(XSTRING& outname, XDWORD sequence)
+{
+  XSTRING basename;
+  if(!ScriptRecord_GetRecordedBaseName(basename)) return false;
+  if(sequence < 1) sequence = 1;
+
+  outname.Format(NL("%s%03d.js"), basename.Get(), (int)sequence);
+  return true;
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
 * @fn         bool ACTIONSCRIPTQA::ScriptRecord_ResolveScriptPath(XPATH& xpath)
-* @brief      Path of the recorded script: assets/Tests/<base>/<base>.js
+* @brief      assets/Tests/<base>/<base>NNN.js for current scriptrecord_filesequence
 * @ingroup
 *
 * --------------------------------------------------------------------------------------------------------------------*/
@@ -1171,25 +1388,75 @@ bool ACTIONSCRIPTQA::ScriptRecord_ResolveScriptPath(XPATH& xpath)
 
   xpath.Slash_Add();
 
-  XSTRING* outname = APPFLOW_CFG.ScriptRecord_GetOutputScript();
-  if(outname && !outname->IsEmpty())
+  XSTRING nameext;
+  if(!ScriptRecord_FormatSequencedName(nameext, scriptrecord_filesequence)) return false;
+  xpath += nameext.Get();
+  return true;
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_FindNextFileSequence(XDWORD& outsequence)
+* @brief      Next free NameNNN.js index under assets/Tests/<base>/
+* @ingroup
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+bool ACTIONSCRIPTQA::ScriptRecord_FindNextFileSequence(XDWORD& outsequence)
+{
+  outsequence = 1;
+
+  XSTRING basename;
+  if(!ScriptRecord_GetRecordedBaseName(basename)) return false;
+
+  XPATH testroot;
+  if(!Test_GetRootPath(basename, testroot)) return false;
+
+  XDIR* xdir = GEN_XFACTORY.Create_Dir();
+  if(!xdir) return false;
+
+  XDWORD maxseq = 0;
+  XDIRELEMENT element;
+  XSTRING pattern;
+  pattern.Format(NL("%s*.js"), basename.Get());
+
+  if(xdir->FirstSearch(testroot, pattern, &element))
     {
-      XPATH entry(*outname);
-      XSTRING nameext;
-      entry.GetNamefileExt(nameext);
-      if(nameext.IsEmpty())
+      do
         {
-          nameext = basename.Get();
-          nameext += NL(".js");
+          XPATH* name = element.GetNameFile();
+          if(!name || name->IsEmpty()) continue;
+
+          XSTRING nameext;
+          name->GetNamefileExt(nameext);
+          // Expect NameNNN.js — digits immediately after basename prefix.
+          int prefixlen = (int)basename.GetSize();
+          if((int)nameext.GetSize() <= prefixlen) continue;
+          if(nameext.Find(basename.Get(), true) != 0) continue;
+
+          int n = nameext.ConvertToInt(prefixlen, NULL, false);
+          if(n > (int)maxseq) maxseq = (XDWORD)n;
         }
-      xpath += nameext.Get();
-    }
-   else
-    {
-      xpath += NL("Tests_Recorded.js");
+      while(xdir->NextSearch(&element));
     }
 
+  GEN_XFACTORY.Delete_Dir(xdir);
+  outsequence = maxseq + 1;
+  if(outsequence < 1) outsequence = 1;
   return true;
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_ShouldWriteEnsureApplication()
+* @brief      EnsureApplication_* only belongs in the first script of the sequence (001)
+* @ingroup
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+bool ACTIONSCRIPTQA::ScriptRecord_ShouldWriteEnsureApplication()
+{
+  return (scriptrecord_filesequence <= 1);
 }
 
 
@@ -1254,23 +1521,30 @@ bool ACTIONSCRIPTQA::ScriptRecord_Reset()
   scriptrecord_ensurekeyswritten.DeleteContents();
   scriptrecord_ensurekeyswritten.DeleteAll();
 
-  scriptrecord_appselected      = false;
-  scriptrecord_mousewasdown     = false;
-  scriptrecord_rbuttonwasdown   = false;
-  scriptrecord_hotkeybusy       = false;
-  scriptrecord_windowhandle     = NULL;
-  scriptrecord_sessionindex     = 1;
-  scriptrecord_nextbitmapindex  = 1;
-  scriptrecord_readymapwritten  = false;
-  scriptrecord_winx             = 0;
-  scriptrecord_winy             = 0;
-  scriptrecord_winw             = 0;
-  scriptrecord_winh             = 0;
+  scriptrecord_appselected        = false;
+  scriptrecord_targetactivewas    = false;
+  scriptrecord_mousewasdown       = false;
+  scriptrecord_rbuttonwasdown     = false;
+  scriptrecord_hotkeybusy         = false;
+  scriptrecord_windowhandle       = NULL;
+  scriptrecord_sessionindex       = 1;
+  scriptrecord_timedsessionindex  = 1;
+  scriptrecord_nextbitmapindex    = 1;
+  // scriptrecord_filesequence kept by caller when starting a new session inside a file
+  scriptrecord_readymapwritten    = false;
+  scriptrecord_winx               = 0;
+  scriptrecord_winy               = 0;
+  scriptrecord_winw               = 0;
+  scriptrecord_winh               = 0;
+  scriptrecord_lastcursorx        = 0;
+  scriptrecord_lastcursory        = 0;
+  scriptrecord_timed              = false;
   scriptrecord_appname.Empty();
   scriptrecord_apppath.Empty();
   scriptrecord_windowtitle.Empty();
   scriptrecord_textpending.Empty();
   memset(scriptrecord_btnwasdown, 0, sizeof(scriptrecord_btnwasdown));
+  memset(scriptrecord_holdtick, 0, sizeof(scriptrecord_holdtick));
 
   return true;
 }
@@ -1278,55 +1552,115 @@ bool ACTIONSCRIPTQA::ScriptRecord_Reset()
 
 /**-------------------------------------------------------------------------------------------------------------------
 *
-* @fn         bool ACTIONSCRIPTQA::ScriptRecord_Toggle()
-* @brief      ScriptRecord_Toggle
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_NewSessionInScript()
+* @brief      F1/F2 while capturing: flush current steps into a new function, keep capturing
 * @ingroup
 *
 * --------------------------------------------------------------------------------------------------------------------*/
-bool ACTIONSCRIPTQA::ScriptRecord_Toggle()
+bool ACTIONSCRIPTQA::ScriptRecord_NewSessionInScript()
+{
+  if(!scriptrecord_active) return false;
+
+  if(!scriptrecord_appselected)
+    {
+      ScriptRecord_Print(NL("[Script Rec] Select the app (click its caption) before starting another function."));
+      return false;
+    }
+
+  if(scriptrecord_steps.GetSize() == 0 && scriptrecord_textpending.IsEmpty())
+    {
+      ScriptRecord_Print(NL("[Script Rec] No inputs in current function yet — keep capturing or F3/F4 to finish."));
+      return false;
+    }
+
+  ScriptRecord_Print(NL("[Script Rec] Closing current function and starting the next in this script..."));
+  ScriptRecord_FlushText(false);
+  if(!ScriptRecord_WriteScript())
+    {
+      ScriptRecord_Print(NL("[Script Rec] ERROR writing current function — stay in capture to retry."));
+      return false;
+    }
+
+  scriptrecord_steps.DeleteContents();
+  scriptrecord_steps.DeleteAll();
+  scriptrecord_textpending.Empty();
+  ScriptRecord_PrepareExisting();
+
+  if(scriptrecord_timed && scriptrecord_steptimer) scriptrecord_steptimer->Reset();
+
+  ScriptRecord_Print(NL("[Script Rec] Next function %s_%03d() — F5 click-zone / F6 wait-zone / keys. F3 save, F4 discard."),
+                     scriptrecord_timed ? NL("Timed") : NL("Recorded"),
+                     scriptrecord_timed ? (int)scriptrecord_timedsessionindex : (int)scriptrecord_sessionindex);
+  return true;
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_StartOrNewSession(bool timed)
+* @brief      F1 (untimed) / F2 (timed): start capture or open a new function in the current script
+* @ingroup
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+bool ACTIONSCRIPTQA::ScriptRecord_StartOrNewSession(bool timed)
 {
   if(scriptrecord_active)
     {
-      if(scriptrecord_appselected)
+      if(scriptrecord_timed != timed)
         {
-          ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_FINISHING_SESSION_FLUSHING_TEXT));
-          ScriptRecord_FlushText(false);
-          ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_FINISHING_SESSION_WRITING_SCRIPT));
-          if(ScriptRecord_WriteScript())
-            {
-              ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_SAVED_SCRIPT_AND_LEFT_RECORD_MODE));
-            }
-           else
-            {
-              ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_ERROR_WRITING_SCRIPT_LEFT_RECORD_MO));
-            }
-        }
-       else
-        {
-          ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_LEFT_RECORD_MODE_NO_APP_SELECTED));
+          ScriptRecord_Print(NL("[Script Rec] Capture locked in %s mode for this script — use F1/F2 same mode for a new function, or F3/F4 to finish."),
+                             scriptrecord_timed ? NL("timed (F2)") : NL("standard (F1)"));
+          return false;
         }
 
-      scriptrecord_active = false;
-      ScriptRecord_Reset();
-      Test_RestoreDefaultGraphics();
-      return true;
+      return ScriptRecord_NewSessionInScript();
     }
 
+  XDWORD nextseq = 1;
+  ScriptRecord_FindNextFileSequence(nextseq);
+
   ScriptRecord_Reset();
-  scriptrecord_active = true;
+  scriptrecord_filesequence = nextseq;
+  scriptrecord_active       = true;
+  scriptrecord_timed        = timed;
+
+  if(timed)
+    {
+      if(!scriptrecord_steptimer)
+        {
+          scriptrecord_steptimer = GEN_XFACTORY.CreateTimer();
+        }
+      if(scriptrecord_steptimer) scriptrecord_steptimer->Reset();
+    }
+
   ScriptRecord_PrepareRecordedLayout();
   ScriptRecord_PrepareExisting();
 
   XSTRING basename;
+  XSTRING sequencename;
   ScriptRecord_GetRecordedBaseName(basename);
-  XSTRING* outname = APPFLOW_CFG.ScriptRecord_GetOutputScript();
-  ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_ON_F1_ESC_FINISH_F5_DISCARD_DELETE));
-  ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_1_LEFT_CLICK_A_WINDOW_OF_THE_APP_UN));
-  ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_2_LEFT_CLICK_UI_TARGETS_MOUSE_CLICK));
-  ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_3_RIGHT_CLICK_A_ZONE_TO_WAIT_ASSERT));
-  ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_4_TYPE_TEXT_LOGIN_PASSWORD_ENTER_TA));
-  ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_OUTPUT_TESTS), basename.Get(), outname ? outname->Get() : TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_TESTS_RECORDED_JS));
-  ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_SESSION_FUNCTION_RECORDED_NEXT_BITM), (int)scriptrecord_sessionindex, (int)scriptrecord_nextbitmapindex);
+  ScriptRecord_FormatSequencedName(sequencename, scriptrecord_filesequence);
+
+  ScriptRecord_Print(NL("[Script Rec] CAPTURE %s ON — file %s (folder Tests/%s/)."),
+                     timed ? NL("TIMED (F2)") : NL("STANDARD (F1)"),
+                     sequencename.Get(),
+                     basename.Get());
+  ScriptRecord_Print(NL("[Script Rec] 1) Click the caption of the app under test to select it."));
+  ScriptRecord_Print(NL("[Script Rec] 2) F5 = zone+click capture. F6 = zone wait/assert (no click)."));
+  ScriptRecord_Print(NL("[Script Rec] 3) Keys only while that app has focus OR cursor is over it (mouse moves are NOT recorded)."));
+  ScriptRecord_Print(NL("[Script Rec] 4) F1/F2 again = new function in THIS script. F3 = save+close. F4 = discard+delete."));
+  if(scriptrecord_filesequence <= 1)
+    {
+      ScriptRecord_Print(NL("[Script Rec] First script of sequence: EnsureApplication_* will be the launch entry."));
+    }
+   else
+    {
+      ScriptRecord_Print(NL("[Script Rec] Continuation script: EnsureApplication_* is NOT rewritten (use 001 to launch)."));
+    }
+  ScriptRecord_Print(NL("[Script Rec] Session %s_%03d(), next bitmap index %d."),
+                     timed ? NL("Timed") : NL("Recorded"),
+                     timed ? (int)scriptrecord_timedsessionindex : (int)scriptrecord_sessionindex,
+                     (int)scriptrecord_nextbitmapindex);
 
   return true;
 }
@@ -1334,62 +1668,315 @@ bool ACTIONSCRIPTQA::ScriptRecord_Toggle()
 
 /**-------------------------------------------------------------------------------------------------------------------
 *
-* @fn         bool ACTIONSCRIPTQA::ScriptRecord_ClearRecorded()
-* @brief      F5: leave record mode without saving, then delete Tests_Recorded (and contents)
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_EraseCurrentScriptFile()
+* @brief      Delete the in-progress NameNNN.js (+ .tmp) for F4 discard
 * @ingroup
 *
 * --------------------------------------------------------------------------------------------------------------------*/
-bool ACTIONSCRIPTQA::ScriptRecord_ClearRecorded()
+bool ACTIONSCRIPTQA::ScriptRecord_EraseCurrentScriptFile()
 {
-  if(scriptrecord_active)
+  XPATH xpath;
+  if(!ScriptRecord_ResolveScriptPath(xpath)) return false;
+
+  XPATH xpathtmp;
+  xpathtmp = xpath.Get();
+  xpathtmp.Add(NL(".tmp"));
+
+  XFILE* xfile = GEN_XFACTORY.Create_File();
+  if(!xfile) return false;
+
+  if(xfile->Exist(xpathtmp)) xfile->Erase(xpathtmp);
+  if(xfile->Exist(xpath))
     {
-      scriptrecord_active = false;
-      ScriptRecord_Reset();
-      Test_RestoreDefaultGraphics();
-      ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_RECORD_MODE_CANCELLED_F5));
+      xfile->Erase(xpath);
+      ScriptRecord_Print(NL("[Script Rec] Discarded script file: %s"), xpath.Get());
     }
 
-  XSTRING basename;
-  if(!ScriptRecord_GetRecordedBaseName(basename))
-    {
-      ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_ERROR_RESOLVING_RECORDED_TEST_NAME));
-      return false;
-    }
+  GEN_XFACTORY.Delete_File(xfile);
+  return true;
+}
 
-  XPATH testroot;
-  if(!Test_GetRootPath(basename, testroot))
-    {
-      ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_ERROR_RESOLVING_TESTS_PATH), basename.Get());
-      return false;
-    }
 
-  XDIR* xdir = GEN_XFACTORY.Create_Dir();
-  if(!xdir)
-    {
-      ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_ERROR_CREATING_XDIR));
-      return false;
-    }
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_FinishSave()
+* @brief      F3 / ESC: write current capture script and leave capture mode
+* @ingroup
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+bool ACTIONSCRIPTQA::ScriptRecord_FinishSave()
+{
+  if(!scriptrecord_active) return false;
 
-  bool status = true;
-  if(xdir->Exist(testroot))
+  if(scriptrecord_appselected)
     {
-      status = xdir->Delete(testroot, true);
-      if(status)
+      ScriptRecord_FlushText(false);
+      // Timed capture: if a direction key is still held at F3, emit the matching KEYUP now.
+      if(scriptrecord_timed)
         {
-          ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_DELETED_TESTS_DIRECTORY_AND_FILES), basename.Get());
+          static const INPBUTTON_ID kheldids[] = {
+            INPBUTTON_ID_LEFT, INPBUTTON_ID_RIGHT, INPBUTTON_ID_UP, INPBUTTON_ID_DOWN,
+            INPBUTTON_ID_SPACE,
+            INPBUTTON_ID_RETURN, INPBUTTON_ID_INTRO, INPBUTTON_ID_TAB, INPBUTTON_ID_BACK_SPACE,
+            INPBUTTON_ID_DELETE, INPBUTTON_ID_HOME, INPBUTTON_ID_END, INPBUTTON_ID_PAGE_UP,
+            INPBUTTON_ID_PAGE_DOWN, INPBUTTON_ID_INSERT
+          };
+          static const XCHAR* kheldlits[] = {
+            NL("LEFT ARROW"), NL("RIGHT ARROW"), NL("UP ARROW"), NL("DOWN ARROW"),
+            NL("SPACEBAR"),
+            NL("ENTER"), NL("ENTER"), NL("TAB"), NL("BACKSPACE"),
+            NL("DEL"), NL("HOME"), NL("END"), NL("PAGE UP"),
+            NL("PAGE DOWN"), NL("INS")
+          };
+          for(XDWORD hi = 0; hi < (sizeof(kheldids)/sizeof(kheldids[0])); hi++)
+            {
+              int id = (int)kheldids[hi];
+              if(id > 0 && id < (int)INPBUTTON_ID_LAST && scriptrecord_btnwasdown[id])
+                {
+                  ScriptRecord_AddKeyEdge((XCHAR*)kheldlits[hi], false, id);
+                  scriptrecord_btnwasdown[id] = false;
+                }
+            }
+        }
+      // Re-read live HWND geometry at save time (user may have moved/resized after SelectApp).
+      ScriptRecord_RefreshCapturedGeometry();
+      if(scriptrecord_steps.GetSize() || scriptrecord_sessions.GetSize())
+        {
+          if(ScriptRecord_WriteScript())
+            {
+              XSTRING sequencename;
+              ScriptRecord_FormatSequencedName(sequencename, scriptrecord_filesequence);
+              ScriptRecord_Print(NL("[Script Rec] Saved %s — capture closed."), sequencename.Get());
+            }
+           else
+            {
+              ScriptRecord_Print(NL("[Script Rec] ERROR writing script — capture closed anyway."));
+            }
         }
        else
         {
-          ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_ERROR_DELETING_TESTS), basename.Get());
+          ScriptRecord_Print(NL("[Script Rec] Nothing to save (no steps) — capture closed."));
+          ScriptRecord_EraseCurrentScriptFile();
         }
     }
    else
     {
-      ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_NOTHING_TO_DELETE_TESTS_MISSING), basename.Get());
+      ScriptRecord_Print(NL("[Script Rec] No app selected — capture closed without script."));
+      ScriptRecord_EraseCurrentScriptFile();
+    }
+
+  scriptrecord_active = false;
+  scriptrecord_timed  = false;
+  ScriptRecord_ReleaseAfterRecord();
+  ScriptRecord_Print(NL("[Script Rec] Ready — Space = ini scripts, F8 = capture sequence Name001..N."));
+  return true;
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_FinishDiscard()
+* @brief      F4: abandon current capture and delete its NameNNN.js
+* @ingroup
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+bool ACTIONSCRIPTQA::ScriptRecord_FinishDiscard()
+{
+  if(!scriptrecord_active) return false;
+
+  ScriptRecord_EraseCurrentScriptFile();
+  scriptrecord_active = false;
+  scriptrecord_timed  = false;
+  ScriptRecord_ReleaseAfterRecord();
+  ScriptRecord_Print(NL("[Script Rec] Capture discarded. Ready — Space / F8."));
+  return true;
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_ReleaseAfterRecord()
+* @brief      Drop every recorder/script resource so Space can run without restarting ASQ.
+* @ingroup
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+bool ACTIONSCRIPTQA::ScriptRecord_ReleaseAfterRecord()
+{
+  XPATH xpath;
+  XPATH xpathtmp;
+  bool  haverecordedpath = ScriptRecord_ResolveScriptPath(xpath);
+
+  ScriptRecord_Reset();
+  Test_RestoreDefaultGraphics();
+
+  #ifdef SCRIPT_CACHE_ACTIVE
+  GEN_SCRIPT_CACHE.Cache_DelAll();
+  #endif
+
+  // Leftover atomic-write temp must not linger / confuse subsequent Load.
+  if(haverecordedpath)
+    {
+      xpathtmp = xpath.Get();
+      xpathtmp.Add(NL(".tmp"));
+
+      XFILE* xfile = GEN_XFACTORY.Create_File();
+      if(xfile)
+        {
+          if(xfile->Exist(xpathtmp))
+            {
+              xfile->Erase(xpathtmp);
+              ScriptRecord_Print(NL("[Script Rec] Removed leftover temp write: %s"), xpathtmp.Get());
+            }
+
+          // Touch-open the final .js to prove it is readable before Space.
+          if(xfile->Exist(xpath))
+            {
+              if(xfile->Open(xpath, true))
+                {
+                  XQWORD size = xfile->GetSize();
+                  xfile->Close();
+                  ScriptRecord_Print(NL("[Script Rec] On-disk script ready (%llu bytes): %s"), (unsigned long long)size, xpath.Get());
+                }
+               else
+                {
+                  ScriptRecord_Print(NL("[Script Rec] WARNING: recorded script exists but cannot open yet: %s"), xpath.Get());
+                }
+            }
+          GEN_XFACTORY.Delete_File(xfile);
+        }
+
+      #ifdef SCRIPT_CACHE_ACTIVE
+      {
+        XPATH cachepath = xpath;
+        cachepath.Slash_Normalize(false);
+        GEN_SCRIPT_CACHE.Cache_Del(GEN_SCRIPT_CACHE.GenerateID(cachepath));
+        cachepath = xpath;
+        cachepath.Slash_Normalize(true);
+        GEN_SCRIPT_CACHE.Cache_Del(GEN_SCRIPT_CACHE.GenerateID(cachepath));
+      }
+      #endif
+    }
+
+  scriptrecord_hotkeybusy = false;
+  memset(scriptrecord_btnwasdown, 0, sizeof(scriptrecord_btnwasdown));
+  memset(scriptrecord_holdtick, 0, sizeof(scriptrecord_holdtick));
+
+  // Recording / InpSim steals console focus; restore so Space reaches KeyValidSecuences.
+  if(console) console->Set_Focus();
+
+  return true;
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_ExecCaptureSequence()
+* @brief      F8: run Name001.js .. NameNNN.js in order under Tests/<base>/
+* @ingroup
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+bool ACTIONSCRIPTQA::ScriptRecord_ExecCaptureSequence()
+{
+  if(scriptrecord_active)
+    {
+      ScriptRecord_Print(NL("[Tests Exec] Capture is ON — F3/F4 first."));
+      return false;
+    }
+
+  XSTRING basename;
+  if(!ScriptRecord_GetRecordedBaseName(basename)) return false;
+
+  XPATH testroot;
+  if(!Test_GetRootPath(basename, testroot)) return false;
+
+  XDIR* xdir = GEN_XFACTORY.Create_Dir();
+  if(!xdir) return false;
+
+  XVECTOR<XDWORD> sequences;
+  XDIRELEMENT element;
+  XSTRING pattern;
+  pattern.Format(NL("%s*.js"), basename.Get());
+
+  if(xdir->FirstSearch(testroot, pattern, &element))
+    {
+      do
+        {
+          XPATH* name = element.GetNameFile();
+          if(!name || name->IsEmpty()) continue;
+
+          XSTRING nameext;
+          name->GetNamefileExt(nameext);
+          int prefixlen = (int)basename.GetSize();
+          if((int)nameext.GetSize() <= prefixlen) continue;
+          if(nameext.Find(basename.Get(), true) != 0) continue;
+
+          int n = nameext.ConvertToInt(prefixlen, NULL, false);
+          if(n <= 0) continue;
+
+          bool found = false;
+          for(XDWORD c=0; c<sequences.GetSize(); c++)
+            {
+              if(sequences.Get(c) == (XDWORD)n) { found = true; break; }
+            }
+          if(!found) sequences.Add((XDWORD)n);
+        }
+      while(xdir->NextSearch(&element));
     }
 
   GEN_XFACTORY.Delete_Dir(xdir);
-  return status;
+
+  // Simple ascending sort (few files).
+  for(XDWORD i=0; i<sequences.GetSize(); i++)
+    {
+      for(XDWORD j=i+1; j<sequences.GetSize(); j++)
+        {
+          if(sequences.Get(j) < sequences.Get(i))
+            {
+              XDWORD a = sequences.Get(i);
+              XDWORD b = sequences.Get(j);
+              sequences.Set(i, b);
+              sequences.Set(j, a);
+            }
+        }
+    }
+
+  if(!sequences.GetSize())
+    {
+      ScriptRecord_Print(NL("[Tests Exec] No capture scripts found under Tests/%s/ (%s001.js ...)."), basename.Get(), basename.Get());
+      return false;
+    }
+
+  ScriptRecord_Print(NL("[Tests Exec] F8 capture sequence: %d script(s) in Tests/%s/"), (int)sequences.GetSize(), basename.Get());
+
+  void* inputfocus = NULL;
+  if(console) console->Get_InputFocus(inputfocus);
+
+  // Keep the ASQ console out of the way so SetForegroundWindow / InpSim hit the target app.
+  if(console) console->Minimize();
+  GEN_XSLEEP.MilliSeconds(250);
+
+  #ifdef SCRIPT_CACHE_ACTIVE
+  GEN_SCRIPT_CACHE.Cache_DelAll();
+  #endif
+
+  bool ok = true;
+  for(XDWORD c=0; c<sequences.GetSize(); c++)
+    {
+      XSTRING entry;
+      ScriptRecord_FormatSequencedName(entry, sequences.Get(c));
+      ScriptRecord_Print(NL("[Tests Exec] Running capture script %s"), entry.Get());
+      if(!Test_LoadAndRun(entry)) ok = false;
+    }
+
+  Test_RestoreDefaultGraphics();
+  if(console)
+    {
+      // Set_Focus restores from minimized (SW_RESTORE) then takes foreground.
+      if(inputfocus) console->Set_InputFocus(inputfocus);
+                else console->Set_Focus();
+    }
+
+  return ok;
 }
 
 
@@ -1420,8 +2007,56 @@ bool ACTIONSCRIPTQA::ScriptRecord_EnsureInputDevices()
 
 /**-------------------------------------------------------------------------------------------------------------------
 *
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_IsTargetInteractionActive(int cursorx, int cursory, bool havecursor)
+* @brief      True when target app has WM focus or the desktop cursor is over that window (F1/F4 gate).
+* @ingroup
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+bool ACTIONSCRIPTQA::ScriptRecord_IsTargetInteractionActive(int cursorx, int cursory, bool havecursor)
+{
+  if(!scriptrecord_appselected || !scriptrecord_windowhandle) return false;
+
+  #ifdef WINDOWS
+  HWND target = (HWND)scriptrecord_windowhandle;
+  if(!IsWindow(target) || !IsWindowVisible(target)) return false;
+
+  HWND foreground = GetForegroundWindow();
+  if(foreground)
+    {
+      if((foreground == target) || IsChild(target, foreground)) return true;
+      HWND root = GetAncestor(foreground, GA_ROOT);
+      if(root == target) return true;
+    }
+
+  if(havecursor)
+    {
+      POINT pt;
+      pt.x = cursorx;
+      pt.y = cursory;
+      HWND under = WindowFromPoint(pt);
+      if(under)
+        {
+          if((under == target) || IsChild(target, under)) return true;
+          HWND root = GetAncestor(under, GA_ROOT);
+          if(root == target) return true;
+        }
+    }
+
+  return false;
+  #else
+  // Non-Windows: cursor-over via FindWindowAtPoint handle match.
+  if(!havecursor) return false;
+  XPROCESS process;
+  if(!GEN_XPROCESSMANAGER.Application_FindWindowAtPoint(cursorx, cursory, process)) return false;
+  return (process.GetWindowHandle() == scriptrecord_windowhandle);
+  #endif
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
 * @fn         bool ACTIONSCRIPTQA::ScriptRecord_Update()
-* @brief      ScriptRecord_Update — LMB selects app; F2 click-capture; F3 wait-capture.
+* @brief      ScriptRecord_Update — LMB selects app; F5 click-zone; F6 wait-zone; F2 mode mouse moves.
 * @ingroup
 *
 * --------------------------------------------------------------------------------------------------------------------*/
@@ -1459,35 +2094,86 @@ bool ACTIONSCRIPTQA::ScriptRecord_Update()
 
   if(scriptrecord_appselected)
     {
-      INPDEVICE* keyboard = GEN_INPMANAGER.GetDevice(INPDEVICE_TYPE_KEYBOARD);
-      if(keyboard)
+      bool targetactive = ScriptRecord_IsTargetInteractionActive(cursorx, cursory, havecursor);
+
+      bool holdopen = ScriptRecord_AnyKeyEdgeHeld();
+
+      if(targetactive != scriptrecord_targetactivewas)
         {
-          INPBUTTON* f2btn = keyboard->GetButton(INPBUTTON_ID_F2);
-          INPBUTTON* f3btn = keyboard->GetButton(INPBUTTON_ID_F3);
-          bool f2down = (f2btn && f2btn->IsPressed());
-          bool f3down = (f3btn && f3btn->IsPressed());
+          if(targetactive)
+            {
+              ScriptRecord_Print(NL("[Script Rec] Target ACTIVE — recording keys/moves (focus or cursor on app)."));
+            }
+           else
+            {
+              ScriptRecord_Print(NL("[Script Rec] Target PAUSED — focus the app or move the cursor over it."));
+              // Idle gaps outside the target must not inflate delayms. Open holds must
+              // keep running (KQ walk) — never Reset/clear mid-keydown or F8 truncates.
+              if(!holdopen)
+                {
+                  if(scriptrecord_timed && scriptrecord_steptimer) scriptrecord_steptimer->Reset();
+                  memset(scriptrecord_btnwasdown, 0, sizeof(scriptrecord_btnwasdown));
+                  memset(scriptrecord_holdtick, 0, sizeof(scriptrecord_holdtick));
+                }
+               else
+                {
+                  // Keep steptimer + holdtick; console focus steal must not truncate walk holds.
+                }
+            }
+          scriptrecord_targetactivewas = targetactive;
+        }
+
+      if(targetactive)
+        {
+          INPDEVICE* keyboard = GEN_INPMANAGER.GetDevice(INPDEVICE_TYPE_KEYBOARD);
+          if(keyboard)
+            {
+              INPBUTTON* f5btn = keyboard->GetButton(INPBUTTON_ID_F5);
+              INPBUTTON* f6btn = keyboard->GetButton(INPBUTTON_ID_F6);
+              bool f5down = (f5btn && f5btn->IsPressed());
+              bool f6down = (f6btn && f6btn->IsPressed());
+
+              if(!scriptrecord_hotkeybusy)
+                {
+                  if(f5down && !scriptrecord_btnwasdown[INPBUTTON_ID_F5])
+                    {
+                      ScriptRecord_HotkeyCapture(ACTIONSCRIPTQA_SCRIPTRECORD_STEP_CLICK);
+                    }
+                   else if(f6down && !scriptrecord_btnwasdown[INPBUTTON_ID_F6])
+                    {
+                      ScriptRecord_HotkeyCapture(ACTIONSCRIPTQA_SCRIPTRECORD_STEP_WAIT);
+                    }
+                }
+
+              // Keep F5/F6 edge state even if a capture held the key for hundreds of ms.
+              scriptrecord_btnwasdown[INPBUTTON_ID_F5] = f5down;
+              scriptrecord_btnwasdown[INPBUTTON_ID_F6] = f6down;
+            }
 
           if(!scriptrecord_hotkeybusy)
             {
-              if(f2down && !scriptrecord_btnwasdown[INPBUTTON_ID_F2])
-                {
-                  ScriptRecord_HotkeyCapture(ACTIONSCRIPTQA_SCRIPTRECORD_STEP_CLICK);
-                }
-               else if(f3down && !scriptrecord_btnwasdown[INPBUTTON_ID_F3])
-                {
-                  ScriptRecord_HotkeyCapture(ACTIONSCRIPTQA_SCRIPTRECORD_STEP_WAIT);
-                }
+              ScriptRecord_UpdateKeys(false);
             }
 
-          // Keep F2/F3 edge state even if a capture just held the key down for hundreds of ms.
-          scriptrecord_btnwasdown[INPBUTTON_ID_F2] = f2down;
-          scriptrecord_btnwasdown[INPBUTTON_ID_F3] = f3down;
+          // Mouse moves are NOT recorded. Pointer motion only happens for:
+          // - first LMB on caption (SelectApp), and F5/F6 zone capture parking.
         }
-
-      if(!scriptrecord_hotkeybusy)
+       else if(holdopen && !scriptrecord_hotkeybusy)
         {
-          ScriptRecord_UpdateKeys();
+          // Finish the in-flight keyup with real duration; ignore new keydowns.
+          ScriptRecord_UpdateKeys(true);
         }
+       else if(scriptrecord_timed && scriptrecord_steptimer)
+        {
+          // Keep delay clock frozen while paused outside the target (no open hold).
+          scriptrecord_steptimer->Reset();
+        }
+    }
+
+  if(havecursor)
+    {
+      scriptrecord_lastcursorx = cursorx;
+      scriptrecord_lastcursory = cursory;
     }
 
   return true;
@@ -1537,8 +2223,9 @@ bool ACTIONSCRIPTQA::ScriptRecord_FlushText(bool writescript)
   ACTIONSCRIPTQA_SCRIPTRECORD_STEP* step = GEN_NEW ACTIONSCRIPTQA_SCRIPTRECORD_STEP();
   if(!step) return false;
 
-  step->type = ACTIONSCRIPTQA_SCRIPTRECORD_STEP_TEXT;
-  step->text = scriptrecord_textpending;
+  step->type    = ACTIONSCRIPTQA_SCRIPTRECORD_STEP_TEXT;
+  step->delayms = ScriptRecord_TakeDelayMs();
+  step->text    = scriptrecord_textpending;
   scriptrecord_steps.Add(step);
 
   ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_STEP_TEXT_CHARS), (int)scriptrecord_steps.GetSize(), scriptrecord_textpending.Get(), (int)scriptrecord_textpending.GetSize());
@@ -1565,11 +2252,16 @@ bool ACTIONSCRIPTQA::ScriptRecord_AddKeyLiteral(XCHAR* literal)
   ACTIONSCRIPTQA_SCRIPTRECORD_STEP* step = GEN_NEW ACTIONSCRIPTQA_SCRIPTRECORD_STEP();
   if(!step) return false;
 
-  step->type = ACTIONSCRIPTQA_SCRIPTRECORD_STEP_KEY;
-  step->text = literal;
+  step->type    = ACTIONSCRIPTQA_SCRIPTRECORD_STEP_KEY;
+  step->delayms = ScriptRecord_TakeDelayMs();
+  step->text    = literal;
   scriptrecord_steps.Add(step);
 
   ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_STEP_KEY), (int)scriptrecord_steps.GetSize(), literal);
+  if(scriptrecord_timed && step->delayms)
+    {
+      ScriptRecord_Print(NL("[Script Rec]   delayms=%d"), (int)step->delayms);
+    }
   ScriptRecord_WriteScript();
 
   return true;
@@ -1578,12 +2270,194 @@ bool ACTIONSCRIPTQA::ScriptRecord_AddKeyLiteral(XCHAR* literal)
 
 /**-------------------------------------------------------------------------------------------------------------------
 *
-* @fn         bool ACTIONSCRIPTQA::ScriptRecord_UpdateKeys()
-* @brief      Poll keyboard edges via INPDEVICE (specials + layout Unicode text).
+* @fn         XQWORD ACTIONSCRIPTQA::ScriptRecord_NowMs()
+* @brief      Monotonic ms for hold timing (immune to steptimer pause/reset in the main loop).
 * @ingroup
 *
 * --------------------------------------------------------------------------------------------------------------------*/
-bool ACTIONSCRIPTQA::ScriptRecord_UpdateKeys()
+XQWORD ACTIONSCRIPTQA::ScriptRecord_NowMs()
+{
+  #ifdef WINDOWS
+  return (XQWORD)GetTickCount64();
+  #else
+  if(scriptrecord_steptimer) return (XQWORD)scriptrecord_steptimer->GetMeasureMilliSeconds();
+  return 0;
+  #endif
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_AddKeyEdge(XCHAR* literal, bool keydown, int buttonid)
+* @brief      F2 timed: record keydown or keyup so holds (KQ walking) replay with real duration
+* @ingroup
+*
+* @param[in]  buttonid : INPBUTTON_ID for independent hold clock (-1 = steptimer only).
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+bool ACTIONSCRIPTQA::ScriptRecord_AddKeyEdge(XCHAR* literal, bool keydown, int buttonid)
+{
+  if(!literal || !literal[0]) return false;
+
+  ScriptRecord_FlushText(false);
+
+  ACTIONSCRIPTQA_SCRIPTRECORD_STEP* step = GEN_NEW ACTIONSCRIPTQA_SCRIPTRECORD_STEP();
+  if(!step) return false;
+
+  step->type = keydown ? ACTIONSCRIPTQA_SCRIPTRECORD_STEP_KEYDOWN : ACTIONSCRIPTQA_SCRIPTRECORD_STEP_KEYUP;
+
+  // Keydown delayms = gap since previous step (steptimer). Keyup delayms = true hold
+  // from an independent tick so main-loop pause/reset / console Print cannot truncate it.
+  if(keydown)
+    {
+      step->delayms = ScriptRecord_TakeDelayMs();
+      if((buttonid > 0) && (buttonid < (int)INPBUTTON_ID_LAST))
+        {
+          scriptrecord_holdtick[buttonid] = ScriptRecord_NowMs();
+        }
+    }
+   else
+    {
+      XDWORD holdms = 0;
+      if((buttonid > 0) && (buttonid < (int)INPBUTTON_ID_LAST) && scriptrecord_holdtick[buttonid])
+        {
+          XQWORD now = ScriptRecord_NowMs();
+          XQWORD start = scriptrecord_holdtick[buttonid];
+          if(now >= start) holdms = (XDWORD)(now - start);
+          scriptrecord_holdtick[buttonid] = 0;
+        }
+       else
+        {
+          holdms = ScriptRecord_TakeDelayMs();
+        }
+      step->delayms = holdms;
+      // Resync gap clock at keyup so the next keydown gap starts now (not mid-hold).
+      if(scriptrecord_timed && scriptrecord_steptimer) scriptrecord_steptimer->Reset();
+    }
+
+  step->text = literal;
+  scriptrecord_steps.Add(step);
+
+  // Log keyup only: console Print can activate Windows Terminal and steal focus mid-hold.
+  if(!keydown)
+    {
+      ScriptRecord_Print(NL("[Script Rec] Step %d KEYUP %s (holdms=%d)"),
+                         (int)scriptrecord_steps.GetSize(),
+                         literal,
+                         (int)step->delayms);
+    }
+  // Do NOT WriteScript here: disk flush blocks AppProc_Update for ~1s and truncates
+  // measured hold duration (KQ walking falls in the moat on replay). Persist on F3.
+
+  return true;
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         XDWORD ACTIONSCRIPTQA::ScriptRecord_TakeDelayMs()
+* @brief      Consume elapsed wall-clock ms since last step (F4 timed only)
+* @ingroup
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+XDWORD ACTIONSCRIPTQA::ScriptRecord_TakeDelayMs()
+{
+  if(!scriptrecord_timed || !scriptrecord_steptimer) return 0;
+
+  XDWORD ms = (XDWORD)scriptrecord_steptimer->GetMeasureMilliSeconds();
+  scriptrecord_steptimer->Reset();
+  return ms;
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_AddMove(int screenx, int screeny)
+* @brief      F4: append a mouse-move step in outer-window layout coords
+* @ingroup
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+bool ACTIONSCRIPTQA::ScriptRecord_AddMove(int screenx, int screeny)
+{
+  if(!scriptrecord_timed || !scriptrecord_appselected) return false;
+
+  // Do not rewrite .js from move samples (including pending-text flush).
+  ScriptRecord_FlushText(false);
+
+  int winx = scriptrecord_winx;
+  int winy = scriptrecord_winy;
+  if(scriptrecord_windowhandle)
+    {
+      GRPSCREEN* geoscreen = GEN_GRPFACTORY.CreateScreen();
+      if(geoscreen)
+        {
+          geoscreen->SetHandle(scriptrecord_windowhandle);
+          int posx = 0;
+          int posy = 0;
+          if(geoscreen->Get_Position(posx, posy))
+            {
+              winx = posx;
+              winy = posy;
+            }
+          GEN_GRPFACTORY.DeleteScreen(geoscreen);
+        }
+    }
+
+  ACTIONSCRIPTQA_SCRIPTRECORD_STEP* step = GEN_NEW ACTIONSCRIPTQA_SCRIPTRECORD_STEP();
+  if(!step) return false;
+
+  step->type     = ACTIONSCRIPTQA_SCRIPTRECORD_STEP_MOVE;
+  step->delayms  = ScriptRecord_TakeDelayMs();
+  step->layoutx  = screenx - winx;
+  step->layouty  = screeny - winy;
+  scriptrecord_steps.Add(step);
+
+  // Do not rewrite the .js on every mouse sample: SetSize(0) mid-write left truncated
+  // scripts (SyntaxError end of input). Persist on click/key/finish instead.
+  ScriptRecord_Print(NL("[Script Rec] Step %d MOVE layout %d,%d (delayms=%d)"),
+                     (int)scriptrecord_steps.GetSize(), step->layoutx, step->layouty, (int)step->delayms);
+
+  return true;
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_AnyKeyEdgeHeld()
+* @brief      True when an F2 keydown is still open (keyup not recorded yet).
+* @ingroup
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+bool ACTIONSCRIPTQA::ScriptRecord_AnyKeyEdgeHeld()
+{
+  static const INPBUTTON_ID kheldids[] = {
+    INPBUTTON_ID_LEFT, INPBUTTON_ID_RIGHT, INPBUTTON_ID_UP, INPBUTTON_ID_DOWN,
+    INPBUTTON_ID_SPACE,
+    INPBUTTON_ID_RETURN, INPBUTTON_ID_INTRO, INPBUTTON_ID_TAB, INPBUTTON_ID_BACK_SPACE,
+    INPBUTTON_ID_DELETE, INPBUTTON_ID_HOME, INPBUTTON_ID_END, INPBUTTON_ID_PAGE_UP,
+    INPBUTTON_ID_PAGE_DOWN, INPBUTTON_ID_INSERT
+  };
+
+  for(XDWORD hi = 0; hi < (sizeof(kheldids)/sizeof(kheldids[0])); hi++)
+    {
+      int id = (int)kheldids[hi];
+      if(id > 0 && id < (int)INPBUTTON_ID_LAST && scriptrecord_btnwasdown[id]) return true;
+    }
+
+  return false;
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_UpdateKeys(bool holdsonly)
+* @brief      Poll keyboard edges via INPDEVICE (specials + layout Unicode text).
+* @ingroup
+*
+* @param[in]  holdsonly : if true, only emit keyups for keys already down (paused target).
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+bool ACTIONSCRIPTQA::ScriptRecord_UpdateKeys(bool holdsonly)
 {
   if(!scriptrecord_appselected) return false;
   if(!ScriptRecord_EnsureInputDevices()) return false;
@@ -1617,6 +2491,7 @@ bool ACTIONSCRIPTQA::ScriptRecord_UpdateKeys()
          (id == (int)INPBUTTON_ID_ESCAPE)       ||
          ((id >= (int)INPBUTTON_ID_F1) && (id <= (int)INPBUTTON_ID_F12)))
         {
+          if(holdsonly) continue;
           INPBUTTON* skipbtn = keyboard->GetButton((INPBUTTON_ID)id);
           scriptrecord_btnwasdown[id] = (skipbtn && skipbtn->IsPressed());
           continue;
@@ -1627,9 +2502,14 @@ bool ACTIONSCRIPTQA::ScriptRecord_UpdateKeys()
 
       bool down = button->IsPressed();
       bool was  = scriptrecord_btnwasdown[id];
-      scriptrecord_btnwasdown[id] = down;
 
-      if(!(down && !was)) continue;
+      // Paused target: finish open holds only — do not start new keydowns.
+      if(holdsonly && !was)
+        {
+          continue;
+        }
+
+      scriptrecord_btnwasdown[id] = down;
 
       XCHAR* literal = NULL;
       switch(id)
@@ -1643,6 +2523,7 @@ bool ACTIONSCRIPTQA::ScriptRecord_UpdateKeys()
           case INPBUTTON_ID_RIGHT     : literal = NL("RIGHT ARROW"); break;
           case INPBUTTON_ID_UP        : literal = NL("UP ARROW");    break;
           case INPBUTTON_ID_DOWN      : literal = NL("DOWN ARROW");  break;
+          case INPBUTTON_ID_SPACE     : literal = NL("SPACEBAR");    break;
           case INPBUTTON_ID_HOME      : literal = NL("HOME");        break;
           case INPBUTTON_ID_END       : literal = NL("END");         break;
           case INPBUTTON_ID_PAGE_UP   : literal = NL("PAGE UP");     break;
@@ -1651,11 +2532,24 @@ bool ACTIONSCRIPTQA::ScriptRecord_UpdateKeys()
                               default : break;
         }
 
+      // F2 timed: keydown + keyup edges preserve hold duration (KQ walking).
+      // F1 standard: one tap on keydown only.
       if(literal)
         {
-          ScriptRecord_AddKeyLiteral(literal);
+          if(scriptrecord_timed)
+            {
+              if(down && !was && !holdsonly) ScriptRecord_AddKeyEdge(literal, true, id);
+              else if(!down && was) ScriptRecord_AddKeyEdge(literal, false, id);
+            }
+           else if(down && !was && !holdsonly)
+            {
+              ScriptRecord_AddKeyLiteral(literal);
+            }
           continue;
         }
+
+      if(holdsonly) continue;
+      if(!(down && !was)) continue;
 
       XSTRING translated;
       if(keyboard->TranslateButtonToUnicode(button, translated) && !translated.IsEmpty())
@@ -1673,7 +2567,18 @@ bool ACTIONSCRIPTQA::ScriptRecord_UpdateKeys()
             }
           if(!hasprintable) continue;
 
-          scriptrecord_textpending.Add(translated);
+          // F2 timed: flush each char immediately so its delayms is the gap before THIS
+          // key — do NOT WriteScript here (disk flush freezes AppProc_Update for ~1.5s
+          // and drops subsequent characters like "open door" -> "o e d"). Persist on F3.
+          if(scriptrecord_timed)
+            {
+              scriptrecord_textpending.Add(translated);
+              ScriptRecord_FlushText(false);
+            }
+           else
+            {
+              scriptrecord_textpending.Add(translated);
+            }
         }
        else
         {
@@ -1682,10 +2587,18 @@ bool ACTIONSCRIPTQA::ScriptRecord_UpdateKeys()
           if(!ch) continue;
           if((ch >= _C('A')) && (ch <= _C('Z')) && !shift) ch = (XCHAR)(ch - _C('A') + _C('a'));
           if((ch < 32) && (ch != 9)) continue;
-          scriptrecord_textpending.Add(ch);
+          if(scriptrecord_timed)
+            {
+              scriptrecord_textpending.Add(ch);
+              ScriptRecord_FlushText(false);
+            }
+           else
+            {
+              scriptrecord_textpending.Add(ch);
+            }
         }
 
-      if(!scriptrecord_textpending.IsEmpty())
+      if(!scriptrecord_timed && !scriptrecord_textpending.IsEmpty())
         {
           // Keep buffering; flush on special key, click, or end of recording.
           ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_TYPING_CHARS), (int)scriptrecord_textpending.GetSize());
@@ -1693,6 +2606,52 @@ bool ACTIONSCRIPTQA::ScriptRecord_UpdateKeys()
     }
 
   return true;
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool ACTIONSCRIPTQA::ScriptRecord_RefreshCapturedGeometry()
+* @brief      Re-read outer position + client size from the HWND selected at capture time.
+* @ingroup
+*
+* --------------------------------------------------------------------------------------------------------------------*/
+bool ACTIONSCRIPTQA::ScriptRecord_RefreshCapturedGeometry()
+{
+  if(!scriptrecord_windowhandle) return false;
+
+  GRPSCREEN* geoscreen = GEN_GRPFACTORY.CreateScreen();
+  if(!geoscreen) return false;
+
+  geoscreen->SetHandle(scriptrecord_windowhandle);
+
+  int posx = 0;
+  int posy = 0;
+  int clientw = 0;
+  int clienth = 0;
+  bool okpos  = geoscreen->Get_Position(posx, posy);
+  bool oksize = geoscreen->GetClientSize(clientw, clienth) && (clientw > 0) && (clienth > 0);
+
+  if(okpos)
+    {
+      scriptrecord_winx = posx;
+      scriptrecord_winy = posy;
+    }
+
+  if(oksize)
+    {
+      scriptrecord_winw = clientw;
+      scriptrecord_winh = clienth;
+    }
+
+  GEN_GRPFACTORY.DeleteScreen(geoscreen);
+
+  if(okpos && oksize)
+    {
+      ScriptRecord_Print(NL("[Script Rec] Geometry refreshed: %d,%d client %dx%d"), scriptrecord_winx, scriptrecord_winy, scriptrecord_winw, scriptrecord_winh);
+    }
+
+  return (okpos && oksize);
 }
 
 
@@ -1744,63 +2703,23 @@ bool ACTIONSCRIPTQA::ScriptRecord_SelectApp(int screenx, int screeny)
   ScriptRecord_PathForScript(scriptrecord_apppath);
 
   // Capture geometry for playback: outer desktop position + CLIENT size.
-  // Screen_SetPosition uses outer top-left; Screen_Resize expects client WxH
-  // (it expands to outer via ClientSizeToWindowSize). Storing GetWindowRect
-  // width/height here would make playback recreate a larger window.
+  // Screen_SetGeometry / SetPosition use outer top-left; Resize expects client WxH.
   scriptrecord_winx = 0;
   scriptrecord_winy = 0;
   scriptrecord_winw = 0;
   scriptrecord_winh = 0;
-  {
-    GRPSCREEN* geoscreen = GEN_GRPFACTORY.CreateScreen();
-    if(geoscreen)
-      {
-        geoscreen->SetHandle(scriptrecord_windowhandle);
-        int posx = 0;
-        int posy = 0;
-        if(geoscreen->Get_Position(posx, posy))
-          {
-            scriptrecord_winx = posx;
-            scriptrecord_winy = posy;
-          }
-         else if(process.GetWindowRect() && !process.GetWindowRect()->IsEmpty())
-          {
-            scriptrecord_winx = process.GetWindowRect()->x1;
-            scriptrecord_winy = process.GetWindowRect()->y1;
-          }
-
-        int clientw = 0;
-        int clienth = 0;
-        if(geoscreen->GetClientSize(clientw, clienth) && (clientw > 0) && (clienth > 0))
-          {
-            scriptrecord_winw = clientw;
-            scriptrecord_winh = clienth;
-          }
-         else if(process.GetWindowRect() && !process.GetWindowRect()->IsEmpty())
-          {
-            // Fallback: derive client from outer using border/title metadata.
-            int border = process.GetWindowBorderWidth();
-            int titleh = process.GetWindowTitleHeight();
-            scriptrecord_winw = (int)process.GetWindowRect()->GetWidth()  - (border * 2);
-            scriptrecord_winh = (int)process.GetWindowRect()->GetHeight() - titleh - border;
-            if(scriptrecord_winw < 0) scriptrecord_winw = 0;
-            if(scriptrecord_winh < 0) scriptrecord_winh = 0;
-          }
-
-        GEN_GRPFACTORY.DeleteScreen(geoscreen);
-      }
-     else if(process.GetWindowRect() && !process.GetWindowRect()->IsEmpty())
-      {
-        scriptrecord_winx = process.GetWindowRect()->x1;
-        scriptrecord_winy = process.GetWindowRect()->y1;
-        int border = process.GetWindowBorderWidth();
-        int titleh = process.GetWindowTitleHeight();
-        scriptrecord_winw = (int)process.GetWindowRect()->GetWidth()  - (border * 2);
-        scriptrecord_winh = (int)process.GetWindowRect()->GetHeight() - titleh - border;
-        if(scriptrecord_winw < 0) scriptrecord_winw = 0;
-        if(scriptrecord_winh < 0) scriptrecord_winh = 0;
-      }
-  }
+  ScriptRecord_RefreshCapturedGeometry();
+  if(((scriptrecord_winw <= 0) || (scriptrecord_winh <= 0)) && process.GetWindowRect() && !process.GetWindowRect()->IsEmpty())
+    {
+      scriptrecord_winx = process.GetWindowRect()->x1;
+      scriptrecord_winy = process.GetWindowRect()->y1;
+      int border = process.GetWindowBorderWidth();
+      int titleh = process.GetWindowTitleHeight();
+      scriptrecord_winw = (int)process.GetWindowRect()->GetWidth()  - (border * 2);
+      scriptrecord_winh = (int)process.GetWindowRect()->GetHeight() - titleh - border;
+      if(scriptrecord_winw < 0) scriptrecord_winw = 0;
+      if(scriptrecord_winh < 0) scriptrecord_winh = 0;
+    }
 
   // Browsers: use a stable short title for Screen_* Find() (dynamic tab titles break matching).
   if(ScriptRecord_IsBrowserApp(scriptrecord_appname, scriptrecord_apppath))
@@ -1817,7 +2736,13 @@ bool ACTIONSCRIPTQA::ScriptRecord_SelectApp(int screenx, int screeny)
       scriptrecord_windowtitle.Empty();
     }
 
-  scriptrecord_appselected = true;
+  scriptrecord_appselected     = true;
+  scriptrecord_targetactivewas = true; // click that selected the app implies cursor is on it
+
+  if(scriptrecord_timed && scriptrecord_steptimer)
+    {
+      scriptrecord_steptimer->Reset();
+    }
 
   // Same app / append session: refresh EnsureApplication_<app> geometry in kept
   // lines (do NOT delete the function — later WriteScript passes would otherwise
@@ -1854,6 +2779,7 @@ bool ACTIONSCRIPTQA::ScriptRecord_SelectApp(int screenx, int screeny)
     {
       ScriptRecord_Print(NL("[Script Rec] WARNING: could not capture window geometry for playback."));
     }
+  ScriptRecord_Print(NL("[Script Rec] Keys/moves/F2/F3 only while this app has focus OR the cursor is over it."));
   if(ScriptRecord_IsBrowserApp(scriptrecord_appname, scriptrecord_apppath))
     {
       ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_BROWSER_DETECTED_ENSURE_WILL_USE_OP));
@@ -2015,7 +2941,7 @@ bool ACTIONSCRIPTQA::ScriptRecord_HotkeyCapture(ACTIONSCRIPTQA_SCRIPTRECORD_STEP
 /**-------------------------------------------------------------------------------------------------------------------
 *
 * @fn         bool ACTIONSCRIPTQA::ScriptRecord_VerifyAndAct(ACTIONSCRIPTQA_SCRIPTRECORD_STEPTYPE steptype, ...)
-* @brief      Second pass while recording: find saved bitmap; F2 clicks, F3 only asserts.
+* @brief      Second pass while recording: find saved bitmap; F5 clicks, F6 only asserts.
 * @ingroup
 *
 * --------------------------------------------------------------------------------------------------------------------*/
@@ -2370,6 +3296,7 @@ bool ACTIONSCRIPTQA::ScriptRecord_CaptureClick(int screenx, int screeny, ACTIONS
   if(!step) return false;
 
   step->type       = steptype;
+  step->delayms    = ScriptRecord_TakeDelayMs();
   step->bitmapname = bmpname;
   step->layoutx    = layoutx;
   step->layouty    = layouty;
@@ -2384,6 +3311,10 @@ bool ACTIONSCRIPTQA::ScriptRecord_CaptureClick(int screenx, int screeny, ACTIONS
     {
       ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_STEP_CLICK_CAPT_X_AT_CLIENT_LAYOUT),
                          (int)scriptrecord_steps.GetSize(), bmpname.Get(), captw, capth, ptclientx, ptclienty, layoutx, layouty);
+    }
+  if(scriptrecord_timed && step->delayms)
+    {
+      ScriptRecord_Print(NL("[Script Rec]   delayms=%d"), (int)step->delayms);
     }
 
   if(!ScriptRecord_WriteScript())
@@ -2425,9 +3356,10 @@ bool ACTIONSCRIPTQA::ScriptRecord_PrepareExisting()
   scriptrecord_sessions.DeleteAll();
   scriptrecord_ensurekeyswritten.DeleteContents();
   scriptrecord_ensurekeyswritten.DeleteAll();
-  scriptrecord_sessionindex     = 1;
-  scriptrecord_nextbitmapindex  = 1;
-  scriptrecord_readymapwritten  = false;
+  scriptrecord_sessionindex      = 1;
+  scriptrecord_timedsessionindex = 1;
+  scriptrecord_nextbitmapindex   = 1;
+  scriptrecord_readymapwritten   = false;
 
   XPATH xpath;
   if(!ScriptRecord_ResolveScriptPath(xpath)) return false;
@@ -2444,27 +3376,56 @@ bool ACTIONSCRIPTQA::ScriptRecord_PrepareExisting()
         {
           int  mainstart   = -1;
           int  maxrecorded = 0;
+          int  maxtimed    = 0;
           bool hasrecorded = false;
+          bool hastimed    = false;
 
           for(int c=0; c<file.GetNLines(); c++)
             {
               XSTRING* line = file.GetLine(c);
               if(!line) continue;
 
-              int posrec = line->Find(NL("function Recorded_"), false);
+              int  posrec   = line->Find(NL("function Recorded_"), false);
+              int  postimed = line->Find(NL("function Timed_"), false);
+              bool istimed  = false;
+              int  posfn    = XSTRING_NOTFOUND;
+              int  prefixlen = 0;
+
               if(posrec != XSTRING_NOTFOUND)
                 {
+                  posfn     = posrec;
+                  prefixlen = 18; // "function Recorded_"
+                  istimed   = false;
+                }
+              else if(postimed != XSTRING_NOTFOUND)
+                {
+                  posfn     = postimed;
+                  prefixlen = 15; // "function Timed_"
+                  istimed   = true;
+                }
+
+              if(posfn != XSTRING_NOTFOUND)
+                {
                   // checkvalidchars=false: line has letters; only digits at the index matter.
-                  int n = line->ConvertToInt(posrec + 18, NULL, false);
+                  int n = line->ConvertToInt(posfn + prefixlen, NULL, false);
                   if(n > 0)
                     {
-                      hasrecorded = true;
-                      if(n > maxrecorded) maxrecorded = n;
+                      if(istimed)
+                        {
+                          hastimed = true;
+                          if(n > maxtimed) maxtimed = n;
+                        }
+                       else
+                        {
+                          hasrecorded = true;
+                          if(n > maxrecorded) maxrecorded = n;
+                        }
 
                       ACTIONSCRIPTQA_SCRIPTRECORD_SESSION* session = GEN_NEW ACTIONSCRIPTQA_SCRIPTRECORD_SESSION();
                       if(session)
                         {
-                          session->id = (XDWORD)n;
+                          session->id    = (XDWORD)n;
+                          session->timed = istimed;
 
                           for(int d=c+1; d<file.GetNLines(); d++)
                             {
@@ -2524,7 +3485,7 @@ bool ACTIONSCRIPTQA::ScriptRecord_PrepareExisting()
                 }
             }
 
-          if(hasrecorded)
+          if(hasrecorded || hastimed)
             {
               int last = (mainstart >= 0) ? mainstart : file.GetNLines();
               for(int c=0; c<last; c++)
@@ -2537,7 +3498,8 @@ bool ACTIONSCRIPTQA::ScriptRecord_PrepareExisting()
                   scriptrecord_existinglines.Add(copy);
                 }
 
-              scriptrecord_sessionindex = (XDWORD)(maxrecorded + 1);
+              scriptrecord_sessionindex      = (XDWORD)(maxrecorded + 1);
+              scriptrecord_timedsessionindex = (XDWORD)(maxtimed + 1);
             }
            else if(mainstart >= 0)
             {
@@ -3009,15 +3971,7 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteEnsureApplicationForApp(XFILETXT& file, X
   file.AddLine(NL("  // Already prepared in this script run: restore geometry + focus."));
   file.AddLine(NL("  if(__qa_application_ready[key])"));
   file.AddLine(NL("    {"));
-  if(hasgeometry)
-    {
-      file.AddLine(NL("      Screen_SetPosition(appname, windowtitle, winx, winy);"));
-      file.AddLine(NL("      Screen_Resize(appname, windowtitle, winw, winh);"));
-      file.AddLine(NL("      Sleep(200);"));
-    }
-  file.AddLine(NL("      Screen_SetFocus(appname, windowtitle);"));
-  file.AddLine(NL("      Sleep(200);"));
-  file.AddLine(NL("      return true;"));
+  file.AddLine(NL("      return ApplyWindowLayout(appname, windowtitle, winx, winy, winw, winh);"));
   file.AddLine(NL("    }"));
   file.AddLine(NL(""));
   // Short probe only: do not burn __qa_timeout_ms before OpenURL/Exec.
@@ -3064,23 +4018,15 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteEnsureApplicationForApp(XFILETXT& file, X
       file.AddLine(NL("        }"));
       file.AddLine(NL(""));
       file.AddLine(NL("      Console_Printf(\"[Tests] Started %s\\n\", apppath);"));
+      // External apps often finish creating the HWND after WaitWindow first sees them.
+      file.AddLine(NL("      Sleep(500);"));
       file.AddLine(NL("    }"));
     }
   file.AddLine(NL(""));
-  // Focus as soon as the window exists — before geometry / bitmap search / keys.
-  file.AddLine(NL("  Screen_SetFocus(appname, windowtitle);"));
-  file.AddLine(NL("  Sleep(200);"));
-  file.AddLine(NL(""));
-  if(hasgeometry)
-    {
-      file.AddLine(NL("  // Restore layout from SelectApp: outer position + client size."));
-      file.AddLine(NL("  Screen_SetPosition(appname, windowtitle, winx, winy);"));
-      file.AddLine(NL("  Screen_Resize(appname, windowtitle, winw, winh);"));
-      file.AddLine(NL("  Sleep(200);"));
-      file.AddLine(NL("  Console_Printf(\"[Tests] Geometry pos %d,%d client %dx%d\\n\", winx, winy, winw, winh);"));
-    }
-  file.AddLine(NL("  Screen_SetFocus(appname, windowtitle);"));
-  file.AddLine(NL("  Sleep(300);"));
+  file.AddLine(NL("  if(!ApplyWindowLayout(appname, windowtitle, winx, winy, winw, winh))"));
+  file.AddLine(NL("    {"));
+  file.AddLine(NL("      Console_Printf(\"[Tests] WARN layout/focus incomplete for %s / %s\\n\", appname, windowtitle);"));
+  file.AddLine(NL("    }"));
   file.AddLine(NL("  __qa_application_ready[key] = true;"));
   file.AddLine(NL("  Console_Printf(\"[Tests] Ready: %s / %s\\n\", appname, windowtitle);"));
   file.AddLine(NL("  return true;"));
@@ -3112,6 +4058,48 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteCommonHelpers(XFILETXT& file)
   file.AddLine(NL("  return (Screen_GetPosXY(appname, windowtitle, outx, outy, timeoutms) == 0);"));
   file.AddLine(NL("}"));
   file.AddLine(NL(""));
+  // Retries: console host often wins focus; external apps need a few SetWindowPos pulses.
+  file.AddLine(NL("function ApplyWindowLayout(appname, windowtitle, winx, winy, winw, winh)"));
+  file.AddLine(NL("{"));
+  file.AddLine(NL("  var attempt = 0;"));
+  file.AddLine(NL("  var okgeo = false;"));
+  file.AddLine(NL("  var okfocus = false;"));
+  file.AddLine(NL("  var havegeo = ((winw > 0) && (winh > 0));"));
+  file.AddLine(NL("  var gotx = { value: 0 };"));
+  file.AddLine(NL("  var goty = { value: 0 };"));
+  file.AddLine(NL(""));
+  file.AddLine(NL("  for(attempt = 1; attempt <= 5; attempt++)"));
+  file.AddLine(NL("    {"));
+  file.AddLine(NL("      if(havegeo)"));
+  file.AddLine(NL("        {"));
+  file.AddLine(NL("          // Atomic move+resize (outer pos + client size) then focus."));
+  file.AddLine(NL("          okgeo = Screen_SetGeometry(appname, windowtitle, winx, winy, winw, winh);"));
+  file.AddLine(NL("          if(!okgeo)"));
+  file.AddLine(NL("            {"));
+  file.AddLine(NL("              okgeo = Screen_SetPosition(appname, windowtitle, winx, winy);"));
+  file.AddLine(NL("              okgeo = Screen_Resize(appname, windowtitle, winw, winh) && okgeo;"));
+  file.AddLine(NL("            }"));
+  file.AddLine(NL("          Sleep(120);"));
+  file.AddLine(NL("          if(Screen_GetPosXY(appname, windowtitle, gotx, goty, 500) == 0)"));
+  file.AddLine(NL("            {"));
+  file.AddLine(NL("              var dx = gotx.value - winx; if(dx < 0) dx = -dx;"));
+  file.AddLine(NL("              var dy = goty.value - winy; if(dy < 0) dy = -dy;"));
+  file.AddLine(NL("              if((dx > 12) || (dy > 12)) okgeo = false;"));
+  file.AddLine(NL("            }"));
+  file.AddLine(NL("           else okgeo = false;"));
+  file.AddLine(NL("        }"));
+  file.AddLine(NL("       else okgeo = true;"));
+  file.AddLine(NL("      okfocus = Screen_SetFocus(appname, windowtitle);"));
+  file.AddLine(NL("      Sleep(180);"));
+  file.AddLine(NL("      if(okgeo && okfocus) break;"));
+  file.AddLine(NL("      Console_Printf(\"[Tests] layout retry %d focus=%s geo=%s (want %d,%d got %d,%d)\\n\", attempt, okfocus ? \"ok\" : \"fail\", okgeo ? \"ok\" : \"fail\", winx, winy, gotx.value, goty.value);"));
+  file.AddLine(NL("    }"));
+  file.AddLine(NL(""));
+  file.AddLine(NL("  if(havegeo) Console_Printf(\"[Tests] Geometry pos %d,%d client %dx%d\\n\", winx, winy, winw, winh);"));
+  file.AddLine(NL("  Console_Printf(\"[Tests] Focus %s\\n\", okfocus ? \"ok\" : \"fail\");"));
+  file.AddLine(NL("  return (okgeo && okfocus);"));
+  file.AddLine(NL("}"));
+  file.AddLine(NL(""));
   file.AddLine(NL("function ScriptBaseName(scriptname)"));
   file.AddLine(NL("{"));
   file.AddLine(NL("  var base = scriptname;"));
@@ -3134,7 +4122,14 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteCommonHelpers(XFILETXT& file)
   file.AddLine(NL(""));
   file.AddLine(NL("function EvidenceStart(scriptname)"));
   file.AddLine(NL("{"));
-  file.AddLine(NL("  var dir  = GetPathScript() + \"evidences\";"));
+  file.AddLine(NL("  var root = GetPathScript();"));
+  file.AddLine(NL("  if(root == null || root == undefined) root = \"\";"));
+  file.AddLine(NL("  if(root.length > 0)"));
+  file.AddLine(NL("    {"));
+  file.AddLine(NL("      var last = root.charAt(root.length - 1);"));
+  file.AddLine(NL("      if(last != \"\\\\\" && last != \"/\") root = root + \"\\\\\";"));
+  file.AddLine(NL("    }"));
+  file.AddLine(NL("  var dir  = root + \"evidences\";"));
   file.AddLine(NL("  var path = dir + \"\\\\\" + EvidenceFileName(scriptname);"));
   file.AddLine(NL("  MakeDir(dir);"));
   file.AddLine(NL("  if(!FileCSV_Create(path)) return false;"));
@@ -3152,6 +4147,7 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteCommonHelpers(XFILETXT& file)
   file.AddLine(NL(""));
   file.AddLine(NL("function EvidenceEnd()"));
   file.AddLine(NL("{"));
+  file.AddLine(NL("  FileCSV_Save();"));
   file.AddLine(NL("  return FileCSV_Close();"));
   file.AddLine(NL("}"));
   file.AddLine(NL(""));
@@ -3171,6 +4167,7 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteMain(XFILETXT& file, ACTIONSCRIPTQA_SCRIP
 {
   XSTRING line;
   XSTRING lastkey;
+  bool    writeensure = ScriptRecord_ShouldWriteEnsureApplication();
 
   file.AddLine(NL("function main()"));
   file.AddLine(NL("{"));
@@ -3180,26 +4177,26 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteMain(XFILETXT& file, ACTIONSCRIPTQA_SCRIP
       ACTIONSCRIPTQA_SCRIPTRECORD_SESSION* session = scriptrecord_sessions.Get(c);
       if(!session) continue;
 
-      if(!session->appkey.IsEmpty() && session->appkey.Compare(lastkey) != 0)
+      if(writeensure && !session->appkey.IsEmpty() && session->appkey.Compare(lastkey) != 0)
         {
           line.Format(NL("  if(!EnsureApplication_%s()) return;"), session->appkey.Get());
           file.AddLine(line);
           lastkey = session->appkey.Get();
         }
 
-      line.Format(NL("  Recorded_%03d();"), (int)session->id);
+      line.Format(NL("  %s_%03d();"), session->timed ? NL("Timed") : NL("Recorded"), (int)session->id);
       file.AddLine(line);
     }
 
   if(currentsession)
     {
-      if(!currentsession->appkey.IsEmpty() && currentsession->appkey.Compare(lastkey) != 0)
+      if(writeensure && !currentsession->appkey.IsEmpty() && currentsession->appkey.Compare(lastkey) != 0)
         {
           line.Format(NL("  if(!EnsureApplication_%s()) return;"), currentsession->appkey.Get());
           file.AddLine(line);
         }
 
-      line.Format(NL("  Recorded_%03d();"), (int)currentsession->id);
+      line.Format(NL("  %s_%03d();"), currentsession->timed ? NL("Timed") : NL("Recorded"), (int)currentsession->id);
       file.AddLine(line);
     }
 
@@ -3232,8 +4229,11 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
   XSTRING appkey;
   ScriptRecord_MakeAppKey(scriptrecord_appname, appkey);
 
+  XDWORD sessionid = scriptrecord_timed ? scriptrecord_timedsessionindex : scriptrecord_sessionindex;
+
   ACTIONSCRIPTQA_SCRIPTRECORD_SESSION currentsession;
-  currentsession.id          = scriptrecord_sessionindex;
+  currentsession.id          = sessionid;
+  currentsession.timed       = scriptrecord_timed;
   currentsession.appname     = scriptrecord_appname.Get();
   currentsession.apppath     = apppathscript.Get();
   currentsession.windowtitle = scriptrecord_windowtitle.Get();
@@ -3243,10 +4243,16 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
   currentsession.winw        = scriptrecord_winw;
   currentsession.winh        = scriptrecord_winh;
 
+  // Write to .tmp then rename so a failed/interrupted WriteAllFile cannot leave a
+  // truncated Tests_Recorded.js (Duktape: SyntaxError end of input).
+  XPATH xpathtmp;
+  xpathtmp = xpath.Get();
+  xpathtmp.Add(NL(".tmp"));
+
   XFILETXT file;
-  if(!file.Create(xpath))
+  if(!file.Create(xpathtmp))
     {
-      ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_CANNOT_CREATE), xpath.Get());
+      ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_CANNOT_CREATE), xpathtmp.Get());
       return false;
     }
 
@@ -3293,62 +4299,72 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
    else
     {
       file.AddLine(NL("// ----------------------------------------------------------------------------"));
-      line.Format(NL("// %s - auto-generated by ActionScriptQA script recorder (F1)"), outname->Get());
+      line.Format(NL("// Capture script — ActionScriptQA recorder (F1 standard / F2 timed / F3 save)"));
+      file.AddLine(line);
+      line.Format(NL("// Sequence file: %s  (folder = capture prefix without NNN)"), xpath.Get());
       file.AddLine(line);
       file.AddLine(NL("// Evidence CSV: evidences/<GetNameScript()>_<datetime>.csv"));
-      file.AddLine(NL("// Optional ListTest: <GetNameScript()>_ListTest.json (loaded if present)."));
-      file.AddLine(NL("// Layout: assets/Tests/<scriptbase>/{graphics,evidences}/ + <scriptbase>.js"));
-      file.AddLine(NL("// App launch: EnsureApplication_<app>() in main() before that app's tests."));
-      file.AddLine(NL("// New recording sessions append function Recorded_NNN() and refresh the entry point."));
+      file.AddLine(NL("// Layout: assets/Tests/<prefix>/{graphics,evidences}/ + <prefix>NNN.js"));
+      file.AddLine(NL("// F1: Recorded_NNN(). F2: Timed_NNN() with delayms + Sleep. F5 click-zone, F6 wait-zone."));
+      if(ScriptRecord_ShouldWriteEnsureApplication())
+        {
+          file.AddLine(NL("// First script of sequence: EnsureApplication_<app>() launches/positions the app."));
+        }
+       else
+        {
+          file.AddLine(NL("// Continuation script: EnsureApplication_* lives in prefix001.js only."));
+        }
       file.AddLine(NL("// ----------------------------------------------------------------------------"));
       file.AddLine(NL(""));
       ScriptRecord_WriteCommonHelpers(file);
       scriptrecord_readymapwritten = true;
     }
 
-  // EnsureApplication_<key> for every known app that does not already have one.
-  ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_WRITESCRIPT_ENSURING_APPLICATION_HE));
-  for(XDWORD c=0; c<scriptrecord_sessions.GetSize(); c++)
+  // EnsureApplication_<key> only in sequence 001 (first capture script of the series).
+  if(ScriptRecord_ShouldWriteEnsureApplication())
     {
-      ACTIONSCRIPTQA_SCRIPTRECORD_SESSION* session = scriptrecord_sessions.Get(c);
-      if(!session || session->appkey.IsEmpty()) continue;
-      if(ScriptRecord_ExistingHasEnsureAppKey(session->appkey)) continue;
-
-      // Prefer stable browser titles when rewriting Ensure from older sessions.
-      if(ScriptRecord_IsBrowserApp(session->appname, session->apppath))
+      ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_WRITESCRIPT_ENSURING_APPLICATION_HE));
+      for(XDWORD c=0; c<scriptrecord_sessions.GetSize(); c++)
         {
-          ScriptRecord_BrowserWindowTitle(session->appname, session->apppath, session->windowtitle);
+          ACTIONSCRIPTQA_SCRIPTRECORD_SESSION* session = scriptrecord_sessions.Get(c);
+          if(!session || session->appkey.IsEmpty()) continue;
+          if(ScriptRecord_ExistingHasEnsureAppKey(session->appkey)) continue;
+
+          if(ScriptRecord_IsBrowserApp(session->appname, session->apppath))
+            {
+              ScriptRecord_BrowserWindowTitle(session->appname, session->apppath, session->windowtitle);
+            }
+
+          ScriptRecord_WriteEnsureApplicationForApp(file, session->appname, session->apppath, session->windowtitle, session->appkey, session->winx, session->winy, session->winw, session->winh);
+
+          XSTRING* keycopy = GEN_NEW XSTRING();
+          if(keycopy)
+            {
+              (*keycopy) = session->appkey.Get();
+              scriptrecord_ensurekeyswritten.Add(keycopy);
+            }
         }
 
-      ScriptRecord_WriteEnsureApplicationForApp(file, session->appname, session->apppath, session->windowtitle, session->appkey, session->winx, session->winy, session->winw, session->winh);
-
-      XSTRING* keycopy = GEN_NEW XSTRING();
-      if(keycopy)
+      if(!appkey.IsEmpty() && !ScriptRecord_ExistingHasEnsureAppKey(appkey))
         {
-          (*keycopy) = session->appkey.Get();
-          scriptrecord_ensurekeyswritten.Add(keycopy);
+          ScriptRecord_WriteEnsureApplicationForApp(file, scriptrecord_appname, apppathscript, scriptrecord_windowtitle, appkey, scriptrecord_winx, scriptrecord_winy, scriptrecord_winw, scriptrecord_winh);
+
+          XSTRING* keycopy = GEN_NEW XSTRING();
+          if(keycopy)
+            {
+              (*keycopy) = appkey.Get();
+              scriptrecord_ensurekeyswritten.Add(keycopy);
+            }
         }
     }
 
-  if(!appkey.IsEmpty() && !ScriptRecord_ExistingHasEnsureAppKey(appkey))
-    {
-      ScriptRecord_WriteEnsureApplicationForApp(file, scriptrecord_appname, apppathscript, scriptrecord_windowtitle, appkey, scriptrecord_winx, scriptrecord_winy, scriptrecord_winw, scriptrecord_winh);
-
-      XSTRING* keycopy = GEN_NEW XSTRING();
-      if(keycopy)
-        {
-          (*keycopy) = appkey.Get();
-          scriptrecord_ensurekeyswritten.Add(keycopy);
-        }
-    }
-
-  ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_WRITESCRIPT_WRITING_RECORDED_STEPS), (int)scriptrecord_sessionindex, (int)scriptrecord_steps.GetSize());
-  line.Format(NL("function Recorded_%03d()"), (int)scriptrecord_sessionindex);
+  ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_WRITESCRIPT_WRITING_RECORDED_STEPS), (int)sessionid, (int)scriptrecord_steps.GetSize());
+  line.Format(NL("function %s_%03d()"), scriptrecord_timed ? NL("Timed") : NL("Recorded"), (int)sessionid);
   file.AddLine(line);
   file.AddLine(NL("{"));
 
   file.AddLine(NL("  var scriptname  = GetNameScript();"));
-  line.Format(NL("  var session     = \"Recorded_%03d\";"), (int)scriptrecord_sessionindex);
+  line.Format(NL("  var session     = \"%s_%03d\";"), scriptrecord_timed ? NL("Timed") : NL("Recorded"), (int)sessionid);
   file.AddLine(line);
   ScriptRecord_AddJSVarString(file, NL("appname"), scriptrecord_appname);
   {
@@ -3376,12 +4392,16 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
   file.AddLine(NL(""));
   file.AddLine(NL("  Console_Printf(\"[Tests] Start %s / %s\\n\", scriptname, session);"));
   file.AddLine(NL(""));
-  file.AddLine(NL("  if(!EvidenceStart(scriptname))"));
+  // Evidence is optional: never abort input playback if CSV creation fails.
+  file.AddLine(NL("  var evidenceok = EvidenceStart(scriptname);"));
+  file.AddLine(NL("  if(!evidenceok)"));
   file.AddLine(NL("    {"));
-  file.AddLine(NL("      Console_Printf(\"[Tests] FAIL EvidenceStart/FileCSV\\n\");"));
-  file.AddLine(NL("      return;"));
+  file.AddLine(NL("      Console_Printf(\"[Tests] WARN EvidenceStart/FileCSV — continuing without CSV\\n\");"));
   file.AddLine(NL("    }"));
-  file.AddLine(NL("  Console_Printf(\"[Tests] Evidence CSV %s\\n\", FileCSV_GetPath());"));
+  file.AddLine(NL("   else"));
+  file.AddLine(NL("    {"));
+  file.AddLine(NL("      Console_Printf(\"[Tests] Evidence CSV %s\\n\", FileCSV_GetPath());"));
+  file.AddLine(NL("    }"));
   file.AddLine(NL(""));
   file.AddLine(NL("  catalogpath = GetPathScript() + ListTestFileName(scriptname);"));
   file.AddLine(NL("  if(IsItExists(catalogpath))"));
@@ -3389,35 +4409,30 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
   file.AddLine(NL("      if(TraceTests_Load(catalogpath))"));
   file.AddLine(NL("        {"));
   file.AddLine(NL("          listloaded = true;"));
-  file.AddLine(NL("          EvidenceAdd(\"\", \"TraceTests_Load\", \"PASS\");"));
+  file.AddLine(NL("          if(evidenceok) EvidenceAdd(\"\", \"TraceTests_Load\", \"PASS\");"));
   file.AddLine(NL("          Console_Printf(\"[Tests] ListTest loaded %s\\n\", catalogpath);"));
   file.AddLine(NL("        }"));
   file.AddLine(NL("       else"));
   file.AddLine(NL("        {"));
-  file.AddLine(NL("          EvidenceAdd(\"\", \"TraceTests_Load\", \"FAIL\");"));
+  file.AddLine(NL("          if(evidenceok) EvidenceAdd(\"\", \"TraceTests_Load\", \"FAIL\");"));
   file.AddLine(NL("          Console_Printf(\"[Tests] FAIL TraceTests_Load %s\\n\", catalogpath);"));
   file.AddLine(NL("        }"));
   file.AddLine(NL("    }"));
   file.AddLine(NL("   else"));
   file.AddLine(NL("    {"));
-  file.AddLine(NL("      EvidenceAdd(\"\", \"TraceTests_Load\", \"SKIP\");"));
+  file.AddLine(NL("      if(evidenceok) EvidenceAdd(\"\", \"TraceTests_Load\", \"SKIP\");"));
   file.AddLine(NL("      Console_Printf(\"[Tests] ListTest not found (optional) %s\\n\", catalogpath);"));
   file.AddLine(NL("    }"));
   file.AddLine(NL(""));
   file.AddLine(NL("  // Application is started/focused from main() via EnsureApplication_<app>() before this test."));
-  if((scriptrecord_winw > 0) && (scriptrecord_winh > 0))
-    {
-      file.AddLine(NL("  // Re-apply geometry captured at SelectApp (safe if Ensure already did it)."));
-      file.AddLine(NL("  Screen_SetPosition(appname, windowtitle, winx, winy);"));
-      file.AddLine(NL("  Screen_Resize(appname, windowtitle, winw, winh);"));
-      file.AddLine(NL("  Sleep(200);"));
-    }
-  file.AddLine(NL("  // Take focus before any GetPosXY / WaitBitmap / key or text input."));
-  file.AddLine(NL("  Screen_SetFocus(appname, windowtitle);"));
-  file.AddLine(NL("  Sleep(200);"));
+  file.AddLine(NL("  ApplyWindowLayout(appname, windowtitle, winx, winy, winw, winh);"));
   file.AddLine(NL("  // Tighter match reduces false positives on small placeholder / icon crops."));
   file.AddLine(NL("  Screen_SetBmpFindCFG(8, 25);"));
-  file.AddLine(NL("  Sleep(300);"));
+  // Timed: no extra settle Sleep here — first action delayms is the gap from SelectApp/ready.
+  if(!scriptrecord_timed)
+    {
+      file.AddLine(NL("  Sleep(300);"));
+    }
   file.AddLine(NL(""));
 
   file.AddLine(NL("  var actions = ["));
@@ -3433,26 +4448,46 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
         {
           case ACTIONSCRIPTQA_SCRIPTRECORD_STEP_TEXT :
                 ScriptRecord_EscapeForJS(step->text, escaped);
-                line.Format(NL("    { type: \"text\", value: \"%s\" }%s"), escaped.Get(), comma);
+                line.Format(NL("    { type: \"text\", value: \"%s\", delayms: %d }%s"),
+                            escaped.Get(), (int)step->delayms, comma);
                 break;
 
           case ACTIONSCRIPTQA_SCRIPTRECORD_STEP_KEY :
                 ScriptRecord_EscapeForJS(step->text, escaped);
-                line.Format(NL("    { type: \"key\", value: \"%s\" }%s"), escaped.Get(), comma);
+                line.Format(NL("    { type: \"key\", value: \"%s\", delayms: %d }%s"),
+                            escaped.Get(), (int)step->delayms, comma);
+                break;
+
+          case ACTIONSCRIPTQA_SCRIPTRECORD_STEP_KEYDOWN :
+                ScriptRecord_EscapeForJS(step->text, escaped);
+                line.Format(NL("    { type: \"keydown\", value: \"%s\", delayms: %d }%s"),
+                            escaped.Get(), (int)step->delayms, comma);
+                break;
+
+          case ACTIONSCRIPTQA_SCRIPTRECORD_STEP_KEYUP :
+                ScriptRecord_EscapeForJS(step->text, escaped);
+                line.Format(NL("    { type: \"keyup\", value: \"%s\", delayms: %d }%s"),
+                            escaped.Get(), (int)step->delayms, comma);
                 break;
 
           case ACTIONSCRIPTQA_SCRIPTRECORD_STEP_WAIT :
-                line.Format(NL("    { type: \"wait\", bmp: \"%s\", timeoutms: %d, intervalms: %d }%s"),
+                line.Format(NL("    { type: \"wait\", bmp: \"%s\", timeoutms: %d, intervalms: %d, delayms: %d }%s"),
                             step->bitmapname.Get(),
                             APPFLOW_CFG.ScriptRecord_GetWaitTimeoutMs(),
                             APPFLOW_CFG.ScriptRecord_GetWaitIntervalMs(),
+                            (int)step->delayms,
                             comma);
+                break;
+
+          case ACTIONSCRIPTQA_SCRIPTRECORD_STEP_MOVE :
+                line.Format(NL("    { type: \"move\", x: %d, y: %d, delayms: %d }%s"),
+                            step->layoutx, step->layouty, (int)step->delayms, comma);
                 break;
 
           case ACTIONSCRIPTQA_SCRIPTRECORD_STEP_CLICK :
           default :
-                line.Format(NL("    { type: \"click\", bmp: \"%s\", x: %d, y: %d }%s"),
-                            step->bitmapname.Get(), step->layoutx, step->layouty, comma);
+                line.Format(NL("    { type: \"click\", bmp: \"%s\", x: %d, y: %d, delayms: %d }%s"),
+                            step->bitmapname.Get(), step->layoutx, step->layouty, (int)step->delayms, comma);
                 break;
         }
 
@@ -3460,14 +4495,50 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
     }
   file.AddLine(NL("  ];"));
   file.AddLine(NL(""));
+  // Timed: schedule against a monotonic XTIMER origin so per-step overhead never accumulates.
+  // Defer CSV disk flushes until EvidenceEnd() and do not re-run Screen_SetFocus per key
+  // (ApplyWindowLayout already focused the target; EnumProcesses + TOPMOST pulse adds ~300ms/key).
+  if(scriptrecord_timed)
+    {
+      file.AddLine(NL("  if(evidenceok) FileCSV_SetAutoFlush(false);"));
+      file.AddLine(NL("  Timer_Reset();"));
+      file.AddLine(NL("  var targetms = 0;"));
+      file.AddLine(NL(""));
+    }
   file.AddLine(NL("  for(i = 0; i < actions.length; i++)"));
   file.AddLine(NL("    {"));
-  file.AddLine(NL("      Screen_SetFocus(appname, windowtitle);"));
-  file.AddLine(NL("      Sleep(120);"));
+  if(scriptrecord_timed)
+    {
+      file.AddLine(NL("      var waitms = actions[i].delayms;"));
+      file.AddLine(NL("      if(waitms == null || waitms == undefined) waitms = 0;"));
+      file.AddLine(NL("      targetms += waitms;"));
+      file.AddLine(NL("      Timer_WaitUntil(targetms);"));
+    }
+   else
+    {
+      file.AddLine(NL("      Sleep(120);"));
+      file.AddLine(NL("      Screen_SetFocus(appname, windowtitle);"));
+    }
   file.AddLine(NL("      stepresult = \"PASS\";"));
   file.AddLine(NL("      stepdesc = actions[i].type;"));
   file.AddLine(NL(""));
-  file.AddLine(NL("      if(actions[i].type == \"click\")"));
+  file.AddLine(NL("      if(actions[i].type == \"move\")"));
+  file.AddLine(NL("        {"));
+  file.AddLine(NL("          stepdesc = \"move\";"));
+  file.AddLine(NL("          var layoutwinx = { value: 0 };"));
+  file.AddLine(NL("          var layoutwiny = { value: 0 };"));
+  file.AddLine(NL("          if(Screen_GetPosXY(appname, windowtitle, layoutwinx, layoutwiny, __qa_timeout_ms) == 0)"));
+  file.AddLine(NL("            {"));
+  file.AddLine(NL("              InpSim_Mouse_SetPos(layoutwinx.value + actions[i].x, layoutwiny.value + actions[i].y);"));
+  file.AddLine(NL("              Console_Printf(\"[Tests] Move to %d,%d\\n\", layoutwinx.value + actions[i].x, layoutwiny.value + actions[i].y);"));
+  file.AddLine(NL("            }"));
+  file.AddLine(NL("           else"));
+  file.AddLine(NL("            {"));
+  file.AddLine(NL("              stepresult = \"FAIL\";"));
+  file.AddLine(NL("              Console_Printf(\"[Tests] FAIL move (window pos)\\n\");"));
+  file.AddLine(NL("            }"));
+  file.AddLine(NL("        }"));
+  file.AddLine(NL("      else if(actions[i].type == \"click\")"));
   file.AddLine(NL("        {"));
   file.AddLine(NL("          var foundby = \"bmp\";"));
   file.AddLine(NL("          outx = { value: 0 };"));
@@ -3488,7 +4559,7 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
   file.AddLine(NL("              if(dy < 0) dy = -dy;"));
   file.AddLine(NL("              if((dx > 120) || (dy > 120))"));
   file.AddLine(NL("                {"));
-  file.AddLine(NL("                  Console_Printf(\"[Tests] WARN %s bmp hit far from layout (dx=%d dy=%d at %d,%d) — using layout %d,%d\\n\","));
+  file.AddLine(NL("                  Console_Printf(\"[Tests] WARN %s bmp hit far from layout (dx=%d dy=%d at %d,%d) - using layout %d,%d\\n\","));
   file.AddLine(NL("                                actions[i].bmp, dx, dy, outx.value, outy.value, expx, expy);"));
   file.AddLine(NL("                  outx.value = expx;"));
   file.AddLine(NL("                  outy.value = expy;"));
@@ -3503,24 +4574,33 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
   file.AddLine(NL("                  outy.value = layoutwiny.value + actions[i].y;"));
   file.AddLine(NL("                  status = 0;"));
   file.AddLine(NL("                  foundby = \"layout\";"));
-  file.AddLine(NL("                  Console_Printf(\"[Tests] WARN %s not found — layout fallback %d,%d\\n\", actions[i].bmp, outx.value, outy.value);"));
+  file.AddLine(NL("                  Console_Printf(\"[Tests] WARN %s not found - layout fallback %d,%d\\n\", actions[i].bmp, outx.value, outy.value);"));
   file.AddLine(NL("                }"));
   file.AddLine(NL("            }"));
   file.AddLine(NL("          if(status == 0)"));
   file.AddLine(NL("            {"));
   file.AddLine(NL("              Screen_SetFocus(appname, windowtitle);"));
-  file.AddLine(NL("              Sleep(80);"));
-  file.AddLine(NL("              InpSim_Mouse_Click(outx.value, outy.value);"));
-  file.AddLine(NL("              Console_Printf(\"[Tests] Click %s at %d,%d (%s)\\n\", actions[i].bmp, outx.value, outy.value, foundby);"));
-  file.AddLine(NL("              Sleep(600);"));
+  if(scriptrecord_timed)
+    {
+      file.AddLine(NL("              Sleep(16);"));
+      file.AddLine(NL("              InpSim_Mouse_Click(outx.value, outy.value);"));
+      file.AddLine(NL("              Console_Printf(\"[Tests] Click %s at %d,%d (%s)\\n\", actions[i].bmp, outx.value, outy.value, foundby);"));
+    }
+   else
+    {
+      file.AddLine(NL("              Sleep(80);"));
+      file.AddLine(NL("              InpSim_Mouse_Click(outx.value, outy.value);"));
+      file.AddLine(NL("              Console_Printf(\"[Tests] Click %s at %d,%d (%s)\\n\", actions[i].bmp, outx.value, outy.value, foundby);"));
+      file.AddLine(NL("              Sleep(600);"));
+    }
   file.AddLine(NL("            }"));
   file.AddLine(NL("           else"));
   file.AddLine(NL("            {"));
   file.AddLine(NL("              stepresult = \"FAIL\";"));
   file.AddLine(NL("              Console_Printf(\"[Tests] FAIL find %s\\n\", actions[i].bmp);"));
-  file.AddLine(NL("              EvidenceAdd(i + 1, stepdesc, stepresult);"));
+  file.AddLine(NL("              if(evidenceok) EvidenceAdd(i + 1, stepdesc, stepresult);"));
   file.AddLine(NL("              if(listloaded) TraceTests_DeleteAll();"));
-  file.AddLine(NL("              EvidenceEnd();"));
+  file.AddLine(NL("              if(evidenceok) EvidenceEnd();"));
   file.AddLine(NL("              Console_Printf(\"[Tests] FAIL %s / %s (Screen_GetPosXY)\\n\", scriptname, session);"));
   file.AddLine(NL("              return;"));
   file.AddLine(NL("            }"));
@@ -3536,9 +4616,9 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
   file.AddLine(NL("            {"));
   file.AddLine(NL("              stepresult = \"FAIL\";"));
   file.AddLine(NL("              Console_Printf(\"[Tests] FAIL wait %s (timeout)\\n\", actions[i].bmp);"));
-  file.AddLine(NL("              EvidenceAdd(i + 1, stepdesc, stepresult);"));
+  file.AddLine(NL("              if(evidenceok) EvidenceAdd(i + 1, stepdesc, stepresult);"));
   file.AddLine(NL("              if(listloaded) TraceTests_DeleteAll();"));
-  file.AddLine(NL("              EvidenceEnd();"));
+  file.AddLine(NL("              if(evidenceok) EvidenceEnd();"));
   file.AddLine(NL("              Console_Printf(\"[Tests] FAIL %s / %s (Screen_WaitBitmap)\\n\", scriptname, session);"));
   file.AddLine(NL("              return;"));
   file.AddLine(NL("            }"));
@@ -3546,27 +4626,70 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
   file.AddLine(NL("      else if(actions[i].type == \"text\")"));
   file.AddLine(NL("        {"));
   file.AddLine(NL("          stepdesc = \"text\";"));
-  file.AddLine(NL("          Screen_SetFocus(appname, windowtitle);"));
-  file.AddLine(NL("          Sleep(150);"));
-  file.AddLine(NL("          InpSim_Key_ClickByText(actions[i].value, 40);"));
-  file.AddLine(NL("          Console_Printf(\"[Tests] Type text (%d chars)\\n\", actions[i].value.length);"));
-  file.AddLine(NL("          Sleep(250);"));
+  if(scriptrecord_timed)
+    {
+      // Short tap timing for typed chars; delayms already slept before this step.
+      file.AddLine(NL("          InpSim_Key_ClickByText(actions[i].value, 30);"));
+      file.AddLine(NL("          Console_Printf(\"[Tests] Type text (%d chars)\\n\", actions[i].value.length);"));
+    }
+   else
+    {
+      file.AddLine(NL("          Sleep(150);"));
+      file.AddLine(NL("          InpSim_Key_ClickByText(actions[i].value, 40);"));
+      file.AddLine(NL("          Console_Printf(\"[Tests] Type text (%d chars)\\n\", actions[i].value.length);"));
+      file.AddLine(NL("          Sleep(250);"));
+    }
+  file.AddLine(NL("        }"));
+  file.AddLine(NL("      else if(actions[i].type == \"keydown\")"));
+  file.AddLine(NL("        {"));
+  file.AddLine(NL("          stepdesc = \"keydown \" + actions[i].value;"));
+  file.AddLine(NL("          InpSim_Key_PressByLiteral(actions[i].value);"));
+  if(scriptrecord_timed)
+    {
+      file.AddLine(NL("          var realms = Timer_GetMilliSeconds();"));
+      file.AddLine(NL("          Console_Printf(\"[Tests] KeyDown %s (want=%d real=%d diff=%d)\\n\", actions[i].value, targetms, realms, realms - targetms);"));
+    }
+   else
+    {
+      file.AddLine(NL("          Console_Printf(\"[Tests] KeyDown %s\\n\", actions[i].value);"));
+    }
+  file.AddLine(NL("        }"));
+  file.AddLine(NL("      else if(actions[i].type == \"keyup\")"));
+  file.AddLine(NL("        {"));
+  file.AddLine(NL("          stepdesc = \"keyup \" + actions[i].value;"));
+  file.AddLine(NL("          InpSim_Key_UnPressByLiteral(actions[i].value);"));
+  if(scriptrecord_timed)
+    {
+      file.AddLine(NL("          var realms = Timer_GetMilliSeconds();"));
+      file.AddLine(NL("          Console_Printf(\"[Tests] KeyUp %s (want=%d real=%d diff=%d)\\n\", actions[i].value, targetms, realms, realms - targetms);"));
+    }
+   else
+    {
+      file.AddLine(NL("          Console_Printf(\"[Tests] KeyUp %s\\n\", actions[i].value);"));
+    }
   file.AddLine(NL("        }"));
   file.AddLine(NL("      else if(actions[i].type == \"key\")"));
   file.AddLine(NL("        {"));
   file.AddLine(NL("          stepdesc = \"key \" + actions[i].value;"));
-  file.AddLine(NL("          Screen_SetFocus(appname, windowtitle);"));
-  file.AddLine(NL("          Sleep(100);"));
-  file.AddLine(NL("          InpSim_Key_ClickByLiteral(actions[i].value, 40);"));
-  file.AddLine(NL("          Console_Printf(\"[Tests] Key %s\\n\", actions[i].value);"));
-  file.AddLine(NL("          Sleep(200);"));
+  if(scriptrecord_timed)
+    {
+      file.AddLine(NL("          InpSim_Key_ClickByLiteral(actions[i].value, 30);"));
+      file.AddLine(NL("          Console_Printf(\"[Tests] Key %s\\n\", actions[i].value);"));
+    }
+   else
+    {
+      file.AddLine(NL("          Sleep(100);"));
+      file.AddLine(NL("          InpSim_Key_ClickByLiteral(actions[i].value, 40);"));
+      file.AddLine(NL("          Console_Printf(\"[Tests] Key %s\\n\", actions[i].value);"));
+      file.AddLine(NL("          Sleep(200);"));
+    }
   file.AddLine(NL("        }"));
   file.AddLine(NL(""));
-  file.AddLine(NL("      EvidenceAdd(i + 1, stepdesc, stepresult);"));
+  file.AddLine(NL("      if(evidenceok) EvidenceAdd(i + 1, stepdesc, stepresult);"));
   file.AddLine(NL("    }"));
   file.AddLine(NL(""));
   file.AddLine(NL("  if(listloaded) TraceTests_DeleteAll();"));
-  file.AddLine(NL("  EvidenceEnd();"));
+  file.AddLine(NL("  if(evidenceok) EvidenceEnd();"));
   file.AddLine(NL("  Console_Printf(\"[Tests] End %s / %s\\n\", scriptname, session);"));
   file.AddLine(NL("}"));
   file.AddLine(NL(""));
@@ -3577,11 +4700,47 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
   if(!file.WriteAllFile())
     {
       file.Close();
-      ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_WRITEALLFILE_FAILED_FOR), xpath.Get());
+      ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_WRITEALLFILE_FAILED_FOR), xpathtmp.Get());
       return false;
     }
 
   file.Close();
+
+  {
+    XFILE* xfile = GEN_XFACTORY.Create_File();
+    if(!xfile)
+      {
+        ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_WRITEALLFILE_FAILED_FOR), xpath.Get());
+        return false;
+      }
+
+    if(xfile->Exist(xpath))
+      {
+        xfile->Erase(xpath);
+      }
+
+    bool renamed = xfile->Rename(xpathtmp, xpath);
+    GEN_XFACTORY.Delete_File(xfile);
+
+    if(!renamed)
+      {
+        ScriptRecord_Print(NL("[Script Rec] ERROR: cannot replace %s with temp write"), xpath.Get());
+        return false;
+      }
+  }
+
+  // Drop cached copies of this path (and any slash-variant ID mismatch) after rewrite.
+  #ifdef SCRIPT_CACHE_ACTIVE
+  {
+    XPATH cachepath = xpath;
+    cachepath.Slash_Normalize(false);
+    GEN_SCRIPT_CACHE.Cache_Del(GEN_SCRIPT_CACHE.GenerateID(cachepath));
+    cachepath = xpath;
+    cachepath.Slash_Normalize(true);
+    GEN_SCRIPT_CACHE.Cache_Del(GEN_SCRIPT_CACHE.GenerateID(cachepath));
+  }
+  #endif
+
   ScriptRecord_Print(TL(ACTIONSCRIPTQA_TRANSLATEID_ACTIONSCRIPTQA_SCRIPTRECORD_WRITESCRIPT_DONE));
   return true;
 }
