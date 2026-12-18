@@ -668,6 +668,8 @@ bool XTRACEMONITOR_FORM_FILTERS::Show(bool show)
       GEN_USERINTERFACE.Element_SetModal(filters_modal);
       GEN_USERINTERFACE.ModalLayer_Invalidate();
       GEN_USERINTERFACE.Elements_SetToRedraw();
+      owner->Toolbar_PreserveBubbles();
+      owner->Toolbar_ReseedBubbles();
 
       owner->OpStatus_Log(XTRACEMONITOR_TRANSLATEID_XTRACEMONITOR_OPSTATUS_FILTERS_MODAL_OPEN);
     }
@@ -678,7 +680,10 @@ bool XTRACEMONITOR_FORM_FILTERS::Show(bool show)
       filters_modal->SetVisible(false);
 
       GEN_USERINTERFACE.Layout_PutBackground();
+      // Page wipe cleared the glass PNGs: global SetToRedraw would alpha-stack them — reseed one-by-one.
       GEN_USERINTERFACE.Elements_SetToRedraw();
+      owner->Toolbar_PreserveBubbles();
+      owner->Toolbar_ReseedBubbles();
 
       owner->InternetStatus_Update(true);
 

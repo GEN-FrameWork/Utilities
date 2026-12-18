@@ -1386,5 +1386,19 @@
       <text lang="German"><![CDATA[Konsole recycelt %s]]></text>
       <text lang="Chinese"><![CDATA[已回收控制台 %s]]></text>
     </sentence>
+    <sentence id="00216" fixed="0">
+      <text lang="Spanish"><![CDATA[Salvando trazas]]></text>
+      <text lang="English"><![CDATA[Saving traces]]></text>
+      <text lang="French"><![CDATA[Enregistrement des traces]]></text>
+      <text lang="German"><![CDATA[Traces werden gespeichert]]></text>
+      <text lang="Chinese"><![CDATA[正在保存跟踪]]></text>
+    </sentence>
+    <sentence id="00217" fixed="0">
+      <text lang="Spanish"><![CDATA[Salvando la información en el fichero: %s]]></text>
+      <text lang="English"><![CDATA[Saving information to file: %s]]></text>
+      <text lang="French"><![CDATA[Enregistrement des informations dans le fichier : %s]]></text>
+      <text lang="German"><![CDATA[Informationen werden in Datei gespeichert: %s]]></text>
+      <text lang="Chinese"><![CDATA[正在将信息保存到文件：%s]]></text>
+    </sentence>
   </translations>
 </lng>

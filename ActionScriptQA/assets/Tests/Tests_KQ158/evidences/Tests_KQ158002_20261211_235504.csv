@@ -1,0 +1,38 @@
+ID;Description;Result
+;TraceTests_Load;SKIP
+1;keydown ENTER;PASS
+2;keyup ENTER;PASS
+3;keydown ENTER;PASS
+4;keyup ENTER;PASS
+5;keydown ENTER;PASS
+6;keyup ENTER;PASS
+7;keydown RIGHT ARROW;PASS
+8;keyup RIGHT ARROW;PASS
+9;keydown UP ARROW;PASS
+10;keyup UP ARROW;PASS
+11;keydown ENTER;PASS
+12;keyup ENTER;PASS
+13;keydown UP ARROW;PASS
+14;keyup UP ARROW;PASS
+15;keydown ENTER;PASS
+16;keyup ENTER;PASS
+17;keydown UP ARROW;PASS
+18;keyup UP ARROW;PASS
+19;keydown UP ARROW;PASS
+20;keyup UP ARROW;PASS
+21;keydown LEFT ARROW;PASS
+22;keyup LEFT ARROW;PASS
+23;keydown LEFT ARROW;PASS
+24;keyup LEFT ARROW;PASS
+25;keydown UP ARROW;PASS
+26;keyup UP ARROW;PASS
+27;keydown ENTER;PASS
+28;keyup ENTER;PASS
+29;text;PASS
+30;keydown ENTER;PASS
+31;keyup ENTER;PASS
+32;text;PASS
+33;keydown SPACEBAR;PASS
+34;keyup SPACEBAR;PASS
+35;keydown SPACEBAR;PASS
+36;keyup SPACEBAR;PASS

@@ -39,6 +39,7 @@
 #include "XTraceMonitor_Form_CFG.h"
 #include "XTraceMonitor_Form_Filters.h"
 #include "XTraceMonitor_Form_About.h"
+#include "XTraceMonitor_Form_Save.h"
 #include "XTraceMonitor_Form_DynDNS.h"
 #include "XTraceMonitor_Server.h"
 #include "XTraceMonitor_Origins.h"
@@ -109,6 +110,10 @@ enum XTRACEMONITOR_BUTTONS
 #define XTRACEMONITOR_LAYOUT_NETSTATUS_FRAME_PAD    6.0    // inner pad LED/text ↔ frame (same chrome as valor)
 #define XTRACEMONITOR_LAYOUT_TOOLBAR_LBL_MIN_W      86.0   // XML default legend width
 #define XTRACEMONITOR_LAYOUT_TOOLBAR_LBL_PAD        8.0    // text ↔ legend form edges
+// Pitch 81, bubble 72 → max legend 2*81-72=90 keeps the strip out of the neighbour bubble AABB.
+// Must also stay <=120 or UI_SkinCanvas drops the compact-legend wipe/repair path (glyph stack / button overwrite).
+#define XTRACEMONITOR_LAYOUT_TOOLBAR_LBL_MAX_W      90.0
+#define XTRACEMONITOR_LAYOUT_TOOLBAR_PITCH          81.0
 #define XTRACEMONITOR_NETSTATUS_POLL_MS             1000   // UI refresh from GEN-cached InternetStatus
 #define XTRACEMONITOR_SAT_CHART_PAD                 4.0    // plot inner pad + text margin from widget TL
 #define XTRACEMONITOR_SAT_CHART_SAMPLES             180.0  // 1 Hz, 1 sample/px → 3 minutes before scroll
@@ -222,6 +227,7 @@ class XTRACEMONITOR : public APPFLOWGRAPHICS, public XFSMACHINE
     friend class                    XTRACEMONITOR_FORM_CFG;
     friend class                    XTRACEMONITOR_FORM_FILTERS;
     friend class                    XTRACEMONITOR_FORM_ABOUT;
+    friend class                    XTRACEMONITOR_FORM_SAVE;
     friend class                    XTRACEMONITOR_FORM_DYNDNS;
     friend class                    XTRACEMONITOR_SERVER;
     friend class                    XTRACEMONITOR_ORIGINS;
@@ -277,6 +283,8 @@ class XTRACEMONITOR : public APPFLOWGRAPHICS, public XFSMACHINE
     bool                            Toolbar_ApplyFilterBtnVisibility        ();
     bool                            Toolbar_SlotSetVisible                  (UI_ELEMENT* element, bool visible, XCHAR* legend_element_name = NULL);
     bool                            Toolbar_RelayoutLabels                  ();
+    bool                            Toolbar_PreserveBubbles                 ();
+    bool                            Toolbar_ReseedBubbles                   ();
     bool                            BrandToolbar_SetVersion                 ();
     bool                            UserInterface_AfterLanguageChange       ();
     static bool                     Filters_IsNonDefaultCommitted           ();
@@ -375,6 +383,7 @@ class XTRACEMONITOR : public APPFLOWGRAPHICS, public XFSMACHINE
     XTRACEMONITOR_FORM_CFG          form_cfg;
     XTRACEMONITOR_FORM_FILTERS      form_filters;
     XTRACEMONITOR_FORM_ABOUT        form_about;
+    XTRACEMONITOR_FORM_SAVE         form_save;
     XTRACEMONITOR_FORM_DYNDNS       form_dyndns;
     XTRACEMONITOR_SERVER            traceserver;
     XTRACEMONITOR_ORIGINS           origins;
@@ -390,6 +399,10 @@ class XTRACEMONITOR : public APPFLOWGRAPHICS, public XFSMACHINE
     bool                            workingmode;   // true = working (Stop visible); false = paused (Run visible)
     bool                            chrome_theme_dirty; // RefreshChrome pending until chrome layout exists
     bool                            exitapp;
+    bool                            save_pending;              // Progress modal armed; hold then async write
+    bool                            save_writing;              // Worker thread writing the captured console
+    int                             save_hold_frames;          // Present modal N idle frames before starting write
+    XSTRING                         save_pending_name;
     bool                            screen_geometry_persisted; // one-shot save before mainscreen is destroyed
     bool                            showaboutboot_pending;    // open About once after startup when CFG says so
 };

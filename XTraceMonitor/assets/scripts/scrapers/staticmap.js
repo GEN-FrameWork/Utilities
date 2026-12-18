@@ -43,7 +43,7 @@ function main()
     }
   if(zoom <= 0)
     {
-      zoom = 11;
+      zoom = 3;
     }
 
   Scraper_SetResult("ok", "0");
@@ -71,9 +71,11 @@ function main()
   hstr = SPrintf("", "%d", height);
   zstr = SPrintf("", "%d", zoom);
 
+  // labels=hide: basemap place names often bake as tofu boxes (□□□) in the PNG.
+  // Pin label= skipped for the same reason; city/region/country stay in the app tooltip.
   url = "https://gui.farm/tools/map-generator.png?place=";
   url = AddString(url, place);
-  url = AddString(url, "&mode=light&color=red&ratio=16:9&width=");
+  url = AddString(url, "&mode=light&color=red&ratio=16:9&labels=hide&width=");
   url = AddString(url, wstr);
   url = AddString(url, "&zoom=");
   url = AddString(url, zstr);

@@ -1,0 +1,86 @@
+[
+  {
+    "file": "Tests_KQ158001.js",
+    "chapter": "01_castle_king",
+    "actions": 45,
+    "replay_lines": "3-26"
+  },
+  {
+    "file": "Tests_KQ158002.js",
+    "chapter": "02_dagger",
+    "actions": 55,
+    "replay_lines": "27-58"
+  },
+  {
+    "file": "Tests_KQ158003.js",
+    "chapter": "03_golden_egg",
+    "actions": 22,
+    "replay_lines": "59-70"
+  },
+  {
+    "file": "Tests_KQ158004.js",
+    "chapter": "04_bowl_walnut",
+    "actions": 56,
+    "replay_lines": "71-97"
+  },
+  {
+    "file": "Tests_KQ158005.js",
+    "chapter": "05_Leprechaun",
+    "actions": 1033,
+    "replay_lines": "98-556"
+  },
+  {
+    "file": "Tests_KQ158006.js",
+    "chapter": "06_goat_clover",
+    "actions": 1749,
+    "replay_lines": "557-1123"
+  },
+  {
+    "file": "Tests_KQ158007.js",
+    "chapter": "07_beanstalk",
+    "actions": 2584,
+    "replay_lines": "1124-1916"
+  },
+  {
+    "file": "Tests_KQ158008.js",
+    "chapter": "08_giant_chest",
+    "actions": 1198,
+    "replay_lines": "1917-2362"
+  },
+  {
+    "file": "Tests_KQ158009.js",
+    "chapter": "09_magic_bowl",
+    "actions": 2841,
+    "replay_lines": "2363-3360"
+  },
+  {
+    "file": "Tests_KQ158010.js",
+    "chapter": "10_pirate_chest",
+    "actions": 3777,
+    "replay_lines": "3361-4646"
+  },
+  {
+    "file": "Tests_KQ158011.js",
+    "chapter": "11_mirror_shield",
+    "actions": 6137,
+    "replay_lines": "4647-6521"
+  },
+  {
+    "file": "Tests_KQ158012.js",
+    "chapter": "12_dragon_stairs",
+    "actions": 2414,
+    "replay_lines": "6522-7349"
+  },
+  {
+    "file": "Tests_KQ158013.js",
+    "chapter": "13_three_fables",
+    "actions": 3272,
+    "replay_lines": "7350-8317"
+  },
+  {
+    "file": "Tests_KQ158014.js",
+    "chapter": "14_throne_ending",
+    "actions": 4998,
+    "replay_lines": "8318-10119"
+  }
+]

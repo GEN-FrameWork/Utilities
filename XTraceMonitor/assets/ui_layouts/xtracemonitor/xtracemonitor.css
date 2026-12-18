@@ -24,7 +24,8 @@
 form.config-modal,
 form.filters-modal,
 form.about-modal,
-form.dyndns-modal {
+form.dyndns-modal,
+form.save-modal {
   background-color: var(--page-bg);
   border-width:     1;
   border-color:     var(--frame-line);

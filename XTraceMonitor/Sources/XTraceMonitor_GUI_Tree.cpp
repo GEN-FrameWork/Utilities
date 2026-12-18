@@ -668,11 +668,8 @@ bool XTRACEMONITOR_GUI_TREE::GeoTooltipDirtyCovered(double left, double top, dou
   dirty_named(NL("log_console")    , UI_ELEMENT_TYPE_CONSOLE);
   dirty_named(NL("valor")          , UI_ELEMENT_TYPE_PROPERTYLIST);
   dirty_named(NL("opstatus")       , UI_ELEMENT_TYPE_FORM);
-  dirty_named(NL("stop-btn")       , UI_ELEMENT_TYPE_MULTIOPTION);
-  dirty_named(NL("run-btn")        , UI_ELEMENT_TYPE_MULTIOPTION);
-  dirty_named(NL("clear-btn")      , UI_ELEMENT_TYPE_MULTIOPTION);
-  dirty_named(NL("delstatus-btn")  , UI_ELEMENT_TYPE_MULTIOPTION);
-  dirty_named(NL("filter-btn")     , UI_ELEMENT_TYPE_MULTIOPTION);
+  // Do NOT dirty toolbar MULTIOPTIONs: a fresh MustReDraw peel stacked glass PNG alpha.
+  // Bubbles repaint every layout Update; page wipe under the tip is enough for leftover ink.
   dirty_named(NL("brand_toolbar")  , UI_ELEMENT_TYPE_IMAGE);
   dirty_named(NL("brand-ver-lbl")  , UI_ELEMENT_TYPE_FORM);
   dirty_named(NL("runstop-lbl")    , UI_ELEMENT_TYPE_FORM);

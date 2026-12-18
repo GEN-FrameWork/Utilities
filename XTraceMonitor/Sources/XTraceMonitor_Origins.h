@@ -121,6 +121,10 @@ class XTRACEMONITOR_ORIGINS
     bool                            ClearHistoryMatching            (XDWORD publicIP, XDWORD localIP);
     bool                            ClearReceivedTraces             ();
     bool                            SaveSelectedConsole             (XSTRING* out_filename = NULL);
+    bool                            GetSelectedSaveFileName         (XSTRING& out);
+    bool                            CaptureSelectedConsoleSave      (XVECTOR<XSTRING*>& out_lines, XSTRING& out_filename);
+    bool                            WriteCapturedConsoleSave        (XVECTOR<XSTRING*>& lines, XSTRING& filename);
+    static void                     FreeCapturedConsoleSave         (XVECTOR<XSTRING*>& lines);
 
     bool                            ApplyStatusLine                 (XSTRING* line, XDWORD publicIP, XDWORD localIP);
     bool                            ClearSelectedStatus             ();

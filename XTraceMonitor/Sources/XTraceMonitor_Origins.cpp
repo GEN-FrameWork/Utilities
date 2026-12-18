@@ -1400,13 +1400,111 @@ bool XTRACEMONITOR_ORIGINS::BuildSaveFileName(XTRACEMONITOR_ORIGIN* origin, XSTR
 * @return     bool : true if the operation is successful; otherwise false.
 *
 *---------------------------------------------------------------------------------------------------------------------*/
-bool XTRACEMONITOR_ORIGINS::SaveSelectedConsole(XSTRING* out_filename)
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool XTRACEMONITOR_ORIGINS::GetSelectedSaveFileName(XSTRING& out)
+* @brief      Builds the save file name for the current selection without writing the file.
+* @ingroup    UTILITIES
+*
+*---------------------------------------------------------------------------------------------------------------------*/
+bool XTRACEMONITOR_ORIGINS::GetSelectedSaveFileName(XSTRING& out)
 {
-  if(out_filename) out_filename->Empty();
+  out.Empty();
+  if(!selected) return false;
+  return BuildSaveFileName(selected, out);
+}
+
+
+void XTRACEMONITOR_ORIGINS::FreeCapturedConsoleSave(XVECTOR<XSTRING*>& lines)
+{
+  lines.DeleteContents();
+  lines.DeleteAll();
+}
+
+
+bool XTRACEMONITOR_ORIGINS::CaptureSelectedConsoleSave(XVECTOR<XSTRING*>& out_lines, XSTRING& out_filename)
+{
+  FreeCapturedConsoleSave(out_lines);
+  out_filename.Empty();
   if(!selected || !owner || !owner->gui_console.GetElement()) return false;
 
-  XSTRING filename;
-  if(!BuildSaveFileName(selected, filename)) return false;
+  if(!BuildSaveFileName(selected, out_filename)) return false;
+
+  auto add_line = [&out_lines](XCHAR* text) -> bool
+    {
+      XSTRING* line = GEN_NEW XSTRING();
+      if(!line) return false;
+      if(text) line->Set(text);
+      if(!out_lines.Add(line))
+        {
+          GEN_DELETE line;
+          return false;
+        }
+      return true;
+    };
+
+  // 1) Status variables first: pad names so every value starts on the same column.
+  UI_ELEMENT_PROPERTYLIST* valor = owner->gui_varstatus.GetElement();
+  const XDWORD nrows = valor ? valor->GetRowCount() : 0;
+  XDWORD name_width = 0;
+
+  if(nrows > 0)
+    {
+      for(XDWORD r = 0; r < nrows; r++)
+        {
+          UI_ELEMENT_PROPERTYLIST_ROW* row = valor->GetRow(r);
+          if(!row) continue;
+          if(row->name.GetSize() > name_width) name_width = row->name.GetSize();
+        }
+
+      for(XDWORD r = 0; r < nrows; r++)
+        {
+          UI_ELEMENT_PROPERTYLIST_ROW* row = valor->GetRow(r);
+          if(!row) continue;
+
+          XSTRING padded = row->name;
+          while(padded.GetSize() < name_width) padded += NL(" ");
+
+          XSTRING statusline;
+          statusline.Format(NL("%s\t%s"), padded.Get(), row->value.Get());
+          if(!add_line(statusline.Get()))
+            {
+              FreeCapturedConsoleSave(out_lines);
+              return false;
+            }
+        }
+
+      if(!add_line(NL("")) || !add_line(NL("")))
+        {
+          FreeCapturedConsoleSave(out_lines);
+          return false;
+        }
+    }
+
+  // 2) Console lines: "[n] text..." (color index, space, remainder).
+  UI_ELEMENT_CONSOLE* console = owner->gui_console.GetElement();
+  const XDWORD nlines = console->GetLineCount();
+  for(XDWORD c = 0; c < nlines; c++)
+    {
+      UI_ELEMENT_CONSOLE_LINE* line = console->GetLine(c);
+      if(!line) continue;
+
+      XSTRING outline;
+      outline.Format(NL("[%u] %s"), (XDWORD)line->colorindex, line->text.Get());
+      if(!add_line(outline.Get()))
+        {
+          FreeCapturedConsoleSave(out_lines);
+          return false;
+        }
+    }
+
+  return true;
+}
+
+
+bool XTRACEMONITOR_ORIGINS::WriteCapturedConsoleSave(XVECTOR<XSTRING*>& lines, XSTRING& filename)
+{
+  if(filename.IsEmpty()) return false;
 
   XPATH dir;
   if(!GEN_XPATHSMANAGER.GetPathOfSection(XPATHSMANAGERSECTIONTYPE_ROOT, dir)) return false;
@@ -1435,49 +1533,10 @@ bool XTRACEMONITOR_ORIGINS::SaveSelectedConsole(XSTRING* out_filename)
   XFILETXT filetxt;
   if(!filetxt.Create(filepath, XFILETXTFORMATCHAR_UTF8, XFILETXTTYPELF_0D0A)) return false;
 
-  // 1) Status variables first: pad names so every value starts on the same column.
-  UI_ELEMENT_PROPERTYLIST* valor = owner->gui_varstatus.GetElement();
-  const XDWORD nrows = valor ? valor->GetRowCount() : 0;
-  XDWORD name_width = 0;
-
-  if(nrows > 0)
+  for(XDWORD i = 0; i < lines.GetSize(); i++)
     {
-      for(XDWORD r = 0; r < nrows; r++)
-        {
-          UI_ELEMENT_PROPERTYLIST_ROW* row = valor->GetRow(r);
-          if(!row) continue;
-          if(row->name.GetSize() > name_width) name_width = row->name.GetSize();
-        }
-
-      for(XDWORD r = 0; r < nrows; r++)
-        {
-          UI_ELEMENT_PROPERTYLIST_ROW* row = valor->GetRow(r);
-          if(!row) continue;
-
-          XSTRING padded = row->name;
-          while(padded.GetSize() < name_width) padded += NL(" ");
-
-          XSTRING statusline;
-          statusline.Format(NL("%s\t%s"), padded.Get(), row->value.Get());
-          filetxt.AddLine(statusline);
-        }
-
-      // Two blank lines between status block and console lines.
-      filetxt.AddLine(NL(""));
-      filetxt.AddLine(NL(""));
-    }
-
-  // 2) Console lines: "[n] text..." (color index, space, remainder).
-  UI_ELEMENT_CONSOLE* console = owner->gui_console.GetElement();
-  const XDWORD nlines = console->GetLineCount();
-  for(XDWORD c = 0; c < nlines; c++)
-    {
-      UI_ELEMENT_CONSOLE_LINE* line = console->GetLine(c);
-      if(!line) continue;
-
-      XSTRING outline;
-      outline.Format(NL("[%u] %s"), (XDWORD)line->colorindex, line->text.Get());
-      filetxt.AddLine(outline);
+      XSTRING* line = lines.Get(i);
+      if(line) filetxt.AddLine(*line);
     }
 
   // XFILETXT::WriteAllFile refuses empty line buffers; keep a BOM-only file valid.
@@ -1490,6 +1549,21 @@ bool XTRACEMONITOR_ORIGINS::SaveSelectedConsole(XSTRING* out_filename)
     }
 
   filetxt.Close();
+  return true;
+}
+
+
+bool XTRACEMONITOR_ORIGINS::SaveSelectedConsole(XSTRING* out_filename)
+{
+  if(out_filename) out_filename->Empty();
+
+  XVECTOR<XSTRING*> lines;
+  XSTRING           filename;
+  if(!CaptureSelectedConsoleSave(lines, filename)) return false;
+
+  const bool ok = WriteCapturedConsoleSave(lines, filename);
+  FreeCapturedConsoleSave(lines);
+  if(!ok) return false;
 
   if(out_filename) (*out_filename) = filename;
   return true;

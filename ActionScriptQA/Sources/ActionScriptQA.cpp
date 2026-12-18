@@ -439,21 +439,28 @@ bool ACTIONSCRIPTQA::AppProc_FirstUpdate()
           XSTRING autorun;
 
           autorun.Set(envautorun);
-          if((!autorun.Compare(NL("1"), true)) ||
-             (!autorun.Compare(NL("si"), true)) ||
-             (!autorun.Compare(NL("yes"), true)) ||
-             (!autorun.Compare(NL("true"), true)))
+          bool runini = ((!autorun.Compare(NL("1"), true)) ||
+                         (!autorun.Compare(NL("si"), true)) ||
+                         (!autorun.Compare(NL("yes"), true)) ||
+                         (!autorun.Compare(NL("true"), true)));
+          // f8 / capture: same as pressing F8 (Tests_<prefix>001.js .. NNN.js).
+          bool runcapture = ((!autorun.Compare(NL("f8"), true)) ||
+                             (!autorun.Compare(NL("capture"), true)) ||
+                             (!autorun.Compare(NL("sequence"), true)));
+          if(runini || runcapture)
             {
               scriptsautorundone = true;
 
-              // Keep this console out of the way so InpSim mouse clicks hit the target UI.
-              if(GetConsole())
+              // Ini-list (Space) often uses mouse clicks — park console. F8/capture uses
+              // keyboard SendInput + SetFocus; Minimize steals FG and breaks layout.
+              if(runini && GetConsole())
                 {
                   GetConsole()->Minimize();
                 }
 
               GEN_XSLEEP.MilliSeconds(400);
-              ExecScripts();
+              if(runcapture) ScriptRecord_ExecCaptureSequence();
+                        else ExecScripts();
             }
         }
     }
@@ -714,9 +721,18 @@ bool ACTIONSCRIPTQA::ExecScripts()
   void* inputfocus = NULL;
   if(console) console->Get_InputFocus(inputfocus);
 
-  // Keep the ASQ console out of the way so SetForegroundWindow / InpSim hit the target app.
-  if(console) console->Minimize();
-  GEN_XSLEEP.MilliSeconds(250);
+  // Do not Minimize: that steals foreground rights and breaks SetForegroundWindow on the
+  // target. Push the console behind without changing activation instead.
+  #ifdef WINDOWS
+  {
+    HWND hconsole = GetConsoleWindow();
+    if(hconsole)
+      {
+        SetWindowPos(hconsole, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+      }
+  }
+  #endif
+  GEN_XSLEEP.MilliSeconds(150);
 
   if(xtimerglobal)  
     {
@@ -884,7 +900,9 @@ bool ACTIONSCRIPTQA::Test_LoadAndRun(XSTRING& scriptentry)
   SCRIPT::EliminateExtraChars(&entry);
   if(entry.IsEmpty()) return false;
 
-  // File stem may be sequenced (Tests_Recorded001); folder strips ≥3 trailing digits.
+  // File stem may be sequenced (Tests_Recorded001 / Tests_KQ158001); folder is the
+  // prefix with exactly three trailing sequence digits removed — not all digits
+  // (otherwise Tests_KQ158001 would wrongly become Tests_KQ).
   XPATH   entrypath(entry);
   XSTRING filestem;
   XSTRING nameext;
@@ -900,20 +918,20 @@ bool ACTIONSCRIPTQA::Test_LoadAndRun(XSTRING& scriptentry)
   XSTRING basename = filestem.Get();
   {
     int len = (int)basename.GetSize();
-    int i   = len - 1;
-    int ndigits = 0;
-    while(i >= 0)
+    if(len > 3)
       {
-        XCHAR ch = basename.Get()[i];
-        if((ch < _C('0')) || (ch > _C('9'))) break;
-        ndigits++;
-        i--;
-      }
-    if((ndigits >= 3) && (i >= 0))
-      {
-        XSTRING folder;
-        for(int c=0; c<=i; c++) folder.Add(basename.Get()[c]);
-        if(!folder.IsEmpty()) basename = folder.Get();
+        bool threedigits = true;
+        for(int c = len - 3; c < len; c++)
+          {
+            XCHAR ch = basename.Get()[c];
+            if((ch < _C('0')) || (ch > _C('9'))) { threedigits = false; break; }
+          }
+        if(threedigits)
+          {
+            XSTRING folder;
+            for(int c = 0; c < len - 3; c++) folder.Add(basename.Get()[c]);
+            if(!folder.IsEmpty()) basename = folder.Get();
+          }
       }
   }
 
@@ -1883,6 +1901,24 @@ bool ACTIONSCRIPTQA::ScriptRecord_ExecCaptureSequence()
       return false;
     }
 
+  // Inherit into child kingsquest.exe: fixed srand + hold.key walking (ASQ SendInput
+  // holds must stop ego on keyup — otherwise first-screen moat deaths).
+  if(!getenv("KINGSQUEST_RAND_SEED") || !getenv("KINGSQUEST_RAND_SEED")[0])
+    {
+      #ifdef WINDOWS
+      _putenv_s("KINGSQUEST_RAND_SEED", "42");
+      #else
+      setenv("KINGSQUEST_RAND_SEED", "42", 0);
+      #endif
+      ScriptRecord_Print(NL("[Tests Exec] KINGSQUEST_RAND_SEED=42 (deterministic AGI rand for F8)."));
+    }
+  #ifdef WINDOWS
+  _putenv_s("KINGSQUEST_HOLD_KEY", "1");
+  #else
+  setenv("KINGSQUEST_HOLD_KEY", "1", 1);
+  #endif
+  ScriptRecord_Print(NL("[Tests Exec] KINGSQUEST_HOLD_KEY=1 (press-and-hold ego for replay walks)."));
+
   XSTRING basename;
   if(!ScriptRecord_GetRecordedBaseName(basename)) return false;
 
@@ -1951,9 +1987,21 @@ bool ACTIONSCRIPTQA::ScriptRecord_ExecCaptureSequence()
   void* inputfocus = NULL;
   if(console) console->Get_InputFocus(inputfocus);
 
-  // Keep the ASQ console out of the way so SetForegroundWindow / InpSim hit the target app.
-  if(console) console->Minimize();
-  GEN_XSLEEP.MilliSeconds(250);
+  // Do NOT Minimize before the script: SW_MINIMIZE transfers foreground to a random
+  // window and Windows then blocks ASQ from SetForegroundWindow/Set_Geometry on the
+  // target. Stay foreground through EnsureApplication/ApplyWindowLayout; the script's
+  // Screen_SetFocus then hands input to the app. Push the console behind without
+  // changing activation so it does not cover the target.
+  #ifdef WINDOWS
+  {
+    HWND hconsole = GetConsoleWindow();
+    if(hconsole)
+      {
+        SetWindowPos(hconsole, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+      }
+  }
+  #endif
+  GEN_XSLEEP.MilliSeconds(150);
 
   #ifdef SCRIPT_CACHE_ACTIVE
   GEN_SCRIPT_CACHE.Cache_DelAll();
@@ -1971,7 +2019,6 @@ bool ACTIONSCRIPTQA::ScriptRecord_ExecCaptureSequence()
   Test_RestoreDefaultGraphics();
   if(console)
     {
-      // Set_Focus restores from minimized (SW_RESTORE) then takes foreground.
       if(inputfocus) console->Set_InputFocus(inputfocus);
                 else console->Set_Focus();
     }
@@ -4018,14 +4065,15 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteEnsureApplicationForApp(XFILETXT& file, X
       file.AddLine(NL("        }"));
       file.AddLine(NL(""));
       file.AddLine(NL("      Console_Printf(\"[Tests] Started %s\\n\", apppath);"));
-      // External apps often finish creating the HWND after WaitWindow first sees them.
-      file.AddLine(NL("      Sleep(500);"));
+      // External apps often finish creating the real HWND after WaitWindow first sees a stub.
+      file.AddLine(NL("      Sleep(1200);"));
       file.AddLine(NL("    }"));
     }
   file.AddLine(NL(""));
   file.AddLine(NL("  if(!ApplyWindowLayout(appname, windowtitle, winx, winy, winw, winh))"));
   file.AddLine(NL("    {"));
-  file.AddLine(NL("      Console_Printf(\"[Tests] WARN layout/focus incomplete for %s / %s\\n\", appname, windowtitle);"));
+  file.AddLine(NL("      Console_Printf(\"[Tests] FAIL layout/focus for %s / %s\\n\", appname, windowtitle);"));
+  file.AddLine(NL("      return false;"));
   file.AddLine(NL("    }"));
   file.AddLine(NL("  __qa_application_ready[key] = true;"));
   file.AddLine(NL("  Console_Printf(\"[Tests] Ready: %s / %s\\n\", appname, windowtitle);"));
@@ -4072,19 +4120,33 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteCommonHelpers(XFILETXT& file)
   file.AddLine(NL("    {"));
   file.AddLine(NL("      if(havegeo)"));
   file.AddLine(NL("        {"));
-  file.AddLine(NL("          // Atomic move+resize (outer pos + client size) then focus."));
+  file.AddLine(NL("          // Resize then ALWAYS force outer position (resize paths can leave a stale placement)."));
   file.AddLine(NL("          okgeo = Screen_SetGeometry(appname, windowtitle, winx, winy, winw, winh);"));
   file.AddLine(NL("          if(!okgeo)"));
   file.AddLine(NL("            {"));
-  file.AddLine(NL("              okgeo = Screen_SetPosition(appname, windowtitle, winx, winy);"));
-  file.AddLine(NL("              okgeo = Screen_Resize(appname, windowtitle, winw, winh) && okgeo;"));
+  file.AddLine(NL("              okgeo = Screen_Resize(appname, windowtitle, winw, winh);"));
   file.AddLine(NL("            }"));
-  file.AddLine(NL("          Sleep(120);"));
-  file.AddLine(NL("          if(Screen_GetPosXY(appname, windowtitle, gotx, goty, 500) == 0)"));
+  file.AddLine(NL("          Screen_SetPosition(appname, windowtitle, winx, winy);"));
+  file.AddLine(NL("          Sleep(200);"));
+  file.AddLine(NL("          Screen_SetPosition(appname, windowtitle, winx, winy);"));
+  file.AddLine(NL("          Sleep(80);"));
+  file.AddLine(NL("          if(Screen_GetPosXY(appname, windowtitle, gotx, goty, 800) == 0)"));
   file.AddLine(NL("            {"));
   file.AddLine(NL("              var dx = gotx.value - winx; if(dx < 0) dx = -dx;"));
   file.AddLine(NL("              var dy = goty.value - winy; if(dy < 0) dy = -dy;"));
-  file.AddLine(NL("              if((dx > 12) || (dy > 12)) okgeo = false;"));
+  file.AddLine(NL("              okgeo = ((dx <= 12) && (dy <= 12));"));
+  file.AddLine(NL("              if(!okgeo)"));
+  file.AddLine(NL("                {"));
+  file.AddLine(NL("                  Screen_SetPosition(appname, windowtitle, winx, winy);"));
+  file.AddLine(NL("                  Sleep(120);"));
+  file.AddLine(NL("                  if(Screen_GetPosXY(appname, windowtitle, gotx, goty, 500) == 0)"));
+  file.AddLine(NL("                    {"));
+  file.AddLine(NL("                      dx = gotx.value - winx; if(dx < 0) dx = -dx;"));
+  file.AddLine(NL("                      dy = goty.value - winy; if(dy < 0) dy = -dy;"));
+  file.AddLine(NL("                      okgeo = ((dx <= 12) && (dy <= 12));"));
+  file.AddLine(NL("                    }"));
+  file.AddLine(NL("                   else okgeo = false;"));
+  file.AddLine(NL("                }"));
   file.AddLine(NL("            }"));
   file.AddLine(NL("           else okgeo = false;"));
   file.AddLine(NL("        }"));
@@ -4095,7 +4157,7 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteCommonHelpers(XFILETXT& file)
   file.AddLine(NL("      Console_Printf(\"[Tests] layout retry %d focus=%s geo=%s (want %d,%d got %d,%d)\\n\", attempt, okfocus ? \"ok\" : \"fail\", okgeo ? \"ok\" : \"fail\", winx, winy, gotx.value, goty.value);"));
   file.AddLine(NL("    }"));
   file.AddLine(NL(""));
-  file.AddLine(NL("  if(havegeo) Console_Printf(\"[Tests] Geometry pos %d,%d client %dx%d\\n\", winx, winy, winw, winh);"));
+  file.AddLine(NL("  if(havegeo) Console_Printf(\"[Tests] Geometry pos %d,%d client %dx%d (got %d,%d)\\n\", winx, winy, winw, winh, gotx.value, goty.value);"));
   file.AddLine(NL("  Console_Printf(\"[Tests] Focus %s\\n\", okfocus ? \"ok\" : \"fail\");"));
   file.AddLine(NL("  return (okgeo && okfocus);"));
   file.AddLine(NL("}"));
@@ -4425,7 +4487,13 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
   file.AddLine(NL("    }"));
   file.AddLine(NL(""));
   file.AddLine(NL("  // Application is started/focused from main() via EnsureApplication_<app>() before this test."));
-  file.AddLine(NL("  ApplyWindowLayout(appname, windowtitle, winx, winy, winw, winh);"));
+  file.AddLine(NL("  if(!ApplyWindowLayout(appname, windowtitle, winx, winy, winw, winh))"));
+  file.AddLine(NL("    {"));
+  file.AddLine(NL("      Console_Printf(\"[Tests] FAIL layout/focus before %s\\n\", session);"));
+  file.AddLine(NL("      if(listloaded) TraceTests_DeleteAll();"));
+  file.AddLine(NL("      if(evidenceok) EvidenceEnd();"));
+  file.AddLine(NL("      return;"));
+  file.AddLine(NL("    }"));
   file.AddLine(NL("  // Tighter match reduces false positives on small placeholder / icon crops."));
   file.AddLine(NL("  Screen_SetBmpFindCFG(8, 25);"));
   // Timed: no extra settle Sleep here — first action delayms is the gap from SelectApp/ready.
@@ -4496,8 +4564,8 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
   file.AddLine(NL("  ];"));
   file.AddLine(NL(""));
   // Timed: schedule against a monotonic XTIMER origin so per-step overhead never accumulates.
-  // Defer CSV disk flushes until EvidenceEnd() and do not re-run Screen_SetFocus per key
-  // (ApplyWindowLayout already focused the target; EnumProcesses + TOPMOST pulse adds ~300ms/key).
+  // Defer CSV disk flushes until EvidenceEnd(). Re-focus before keydown/click/text (not keyup)
+  // so SendInput hits the target after F8 console Minimize / long waits steal foreground.
   if(scriptrecord_timed)
     {
       file.AddLine(NL("  if(evidenceok) FileCSV_SetAutoFlush(false);"));
@@ -4512,7 +4580,19 @@ bool ACTIONSCRIPTQA::ScriptRecord_WriteScript()
       file.AddLine(NL("      var waitms = actions[i].delayms;"));
       file.AddLine(NL("      if(waitms == null || waitms == undefined) waitms = 0;"));
       file.AddLine(NL("      targetms += waitms;"));
+      // Absolute schedule catches up after SetFocus/IO overhead — but collapsing a
+      // keyup onto its keydown (hold=0) makes GetAsyncKeyState miss the press (KQ
+      // title "Press any key" / AGI toggles). Keep at least waitms of real hold.
+      file.AddLine(NL("      if(actions[i].type == \"keyup\")"));
+      file.AddLine(NL("        {"));
+      file.AddLine(NL("          var nowms = Timer_GetMilliSeconds();"));
+      file.AddLine(NL("          if(targetms < (nowms + waitms)) targetms = nowms + waitms;"));
+      file.AddLine(NL("        }"));
       file.AddLine(NL("      Timer_WaitUntil(targetms);"));
+      file.AddLine(NL("      if((actions[i].type != \"keyup\") && (actions[i].type != \"wait\"))"));
+      file.AddLine(NL("        {"));
+      file.AddLine(NL("          Screen_SetFocus(appname, windowtitle);"));
+      file.AddLine(NL("        }"));
     }
    else
     {

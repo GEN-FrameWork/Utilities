@@ -737,6 +737,40 @@ bool XTRACEMONITOR::AppProc_Update()
 #endif
                                                   GetMainScreen()->UpdateViewports();
 
+                                                  // Modal armed in the click handler: present for a few idle frames,
+                                                  // snapshot on UI, write on a worker (UI keeps pumping — no ANR),
+                                                  // then Hide when PollAsyncSave completes.
+                                                  if(save_pending && !save_writing)
+                                                    {
+                                                      if(save_hold_frames > 0)
+                                                        {
+                                                          save_hold_frames--;
+                                                        }
+                                                       else if(!form_save.BeginAsyncSave())
+                                                        {
+                                                          save_pending = false;
+                                                          form_save.Hide();
+                                                          OpStatus_Log(XTRACEMONITOR_TRANSLATEID_XTRACEMONITOR_OPSTATUS_SAVE_CONSOLE_ERR);
+                                                        }
+                                                       else
+                                                        {
+                                                          save_writing = true;
+                                                        }
+                                                    }
+                                                  if(save_writing)
+                                                    {
+                                                      bool    ok = false;
+                                                      XSTRING saved_name;
+                                                      if(form_save.PollAsyncSave(ok, saved_name))
+                                                        {
+                                                          save_writing = false;
+                                                          save_pending = false;
+                                                          form_save.Hide();
+                                                          if(ok) OpStatus_Log(XTRACEMONITOR_TRANSLATEID_XTRACEMONITOR_OPSTATUS_SAVE_CONSOLE_OK, saved_name.Get());
+                                                           else  OpStatus_Log(XTRACEMONITOR_TRANSLATEID_XTRACEMONITOR_OPSTATUS_SAVE_CONSOLE_ERR);
+                                                        }
+                                                    }
+
 #if XTM_FPS_PROBE
                                                   if(XTM_ProbeFrameEnd(GetMainScreen(), ms_input, ms_draw, xtm_probe_ms_brand, xtm_probe_ms_net, ms_geo))
                                                     {
@@ -1070,9 +1104,9 @@ bool XTRACEMONITOR::UpdateInput()
             }
            else
             {
-              PersistScreenGeometryToCFG();
-              screen_geometry_persisted = true;
-              SetExitType(APPFLOWBASE_EXITTYPE_BY_USER);
+              //PersistScreenGeometryToCFG();
+              //screen_geometry_persisted = true;
+              //SetExitType(APPFLOWBASE_EXITTYPE_BY_USER);
             }
         }
     }
@@ -1479,6 +1513,12 @@ bool XTRACEMONITOR::Ini_UserInterface(bool on)
       return false;
     }
 
+  form_save.SetOwner(this);
+  if(!form_save.Resolve())
+    {
+      return false;
+    }
+
   form_dyndns.SetOwner(this);
   if(!form_dyndns.Resolve())
     {
@@ -1486,7 +1526,7 @@ bool XTRACEMONITOR::Ini_UserInterface(bool on)
     }
 
   ApplyColorTheme(XTRACEMONITOR_CFG::GetInstance(false).GetColorTheme());
-
+  // ApplyColorTheme re-validates secondary layout page fills; Show() invalidates again.
 
   workingmode = true;
 
@@ -1698,7 +1738,19 @@ bool XTRACEMONITOR::DrawFrame()
     }
   const double t_uiupd0 = XTM_ProbeNowMs();
 #endif
-  if(size_relaid) GEN_USERINTERFACE.Elements_SetToRedraw();
+  if(size_relaid)
+    {
+      GEN_USERINTERFACE.Elements_SetToRedraw();
+      // Page wipe: reseed glass bubbles once (opaque fill + Draw). Not every frame — FPS.
+      Toolbar_PreserveBubbles();
+      Toolbar_ReseedBubbles();
+    }
+   else
+    {
+      // No page wipe: drop stray MustReDraw on toolbar roots so SelectElement / overlap
+      // dirt cannot arm a peel. Cheap flag clear only — no Reseed.
+      Toolbar_PreserveBubbles();
+    }
   GEN_USERINTERFACE.Update();
 #if XTM_FPS_PROBE
   xtm_probe_ms_uiupd = XTM_ProbeNowMs() - t_uiupd0;
@@ -1850,6 +1902,10 @@ bool XTRACEMONITOR::Layout_ApplyFlexibleResize(bool compose)
   if(form_about.IsVisible())
     {
       form_about.ApplyGeometry();
+    }
+  if(form_save.IsVisible())
+    {
+      form_save.ApplyGeometry();
     }
   if(form_dyndns.IsVisible())
     {
@@ -2338,25 +2394,31 @@ bool XTRACEMONITOR::SatChart_ApplyGeometry(double canvas_w)
 {
   if(canvas_w < 32.0) return false;
 
-  UI_ELEMENT* config_btn = GEN_USERINTERFACE.Element_Get(NL("config-btn"), UI_ELEMENT_TYPE_MULTIOPTION);
-  UI_ELEMENT* config_lbl = GEN_USERINTERFACE.Element_Get(NL("config-lbl"), UI_ELEMENT_TYPE_FORM);
-  if(!config_btn || !config_btn->GetBoundaryLine()) return false;
+  // Last toolbar bubble is Exit (after Config); sparkline sits in the gap to netstatus.
+  UI_ELEMENT* last_btn = GEN_USERINTERFACE.Element_Get(NL("exit-btn"), UI_ELEMENT_TYPE_MULTIOPTION);
+  UI_ELEMENT* last_lbl = GEN_USERINTERFACE.Element_Get(NL("exit-lbl"), UI_ELEMENT_TYPE_FORM);
+  if(!last_btn || !last_btn->GetBoundaryLine())
+    {
+      last_btn = GEN_USERINTERFACE.Element_Get(NL("config-btn"), UI_ELEMENT_TYPE_MULTIOPTION);
+      last_lbl = GEN_USERINTERFACE.Element_Get(NL("config-lbl"), UI_ELEMENT_TYPE_FORM);
+    }
+  if(!last_btn || !last_btn->GetBoundaryLine()) return false;
 
-  const double btn_x = config_btn->GetXPosition();
-  const double btn_w = config_btn->GetBoundaryLine()->width;
-  const double btn_y = config_btn->GetYPosition();   // bubble bottom
-  const double btn_h = config_btn->GetBoundaryLine()->height;
+  const double btn_x = last_btn->GetXPosition();
+  const double btn_w = last_btn->GetBoundaryLine()->width;
+  const double btn_y = last_btn->GetYPosition();   // bubble bottom
+  const double btn_h = last_btn->GetBoundaryLine()->height;
 
   double bubbles_right = UI_BOUNDARYLINE_EdgeRight(btn_x, btn_w);
   // Height = bubble + legend text under it (same band as toolbar icons + captions).
   double band_top    = UI_BOUNDARYLINE_EdgeTop(btn_y, btn_h);
   double band_bottom = btn_y;
-  if(config_lbl && config_lbl->GetBoundaryLine())
+  if(last_lbl && last_lbl->GetBoundaryLine())
     {
-      const double lbl_x = config_lbl->GetXPosition();
-      const double lbl_w = config_lbl->GetBoundaryLine()->width;
-      const double lbl_y = config_lbl->GetYPosition();
-      const double lbl_h = config_lbl->GetBoundaryLine()->height;
+      const double lbl_x = last_lbl->GetXPosition();
+      const double lbl_w = last_lbl->GetBoundaryLine()->width;
+      const double lbl_y = last_lbl->GetYPosition();
+      const double lbl_h = last_lbl->GetBoundaryLine()->height;
       const double lbl_r = UI_BOUNDARYLINE_EdgeRight(lbl_x, lbl_w);
       const double lbl_t = UI_BOUNDARYLINE_EdgeTop(lbl_y, lbl_h);
       if(lbl_r > bubbles_right) bubbles_right = lbl_r;
@@ -3932,6 +3994,7 @@ bool XTRACEMONITOR::Toolbar_RelayoutLabels()
       { NL("save-btn")  , NULL                    , NL("save-lbl")      },
       { NL("dyndns-btn"), NULL                    , NL("dyndns-lbl")    },
       { NL("config-btn"), NULL                    , NL("config-lbl")    },
+      { NL("exit-btn")  , NULL                    , NL("exit-lbl")      },
     };
 
   UI_LAYOUT* layout = GEN_USERINTERFACE.Layouts_Get(NL("xtracemonitor"));
@@ -3979,6 +4042,8 @@ bool XTRACEMONITOR::Toolbar_RelayoutLabels()
 
       double new_w = tw + XTRACEMONITOR_LAYOUT_TOOLBAR_LBL_PAD;
       if(new_w < XTRACEMONITOR_LAYOUT_TOOLBAR_LBL_MIN_W) new_w = XTRACEMONITOR_LAYOUT_TOOLBAR_LBL_MIN_W;
+      // Cap: stay inside neighbour gap + SkinCanvas compact-legend gate (width<=120).
+      if(new_w > XTRACEMONITOR_LAYOUT_TOOLBAR_LBL_MAX_W) new_w = XTRACEMONITOR_LAYOUT_TOOLBAR_LBL_MAX_W;
 
       const double btn_w = btn->GetBoundaryLine()->width;
       const double btn_x = btn->GetXPosition();
@@ -3992,22 +4057,30 @@ bool XTRACEMONITOR::Toolbar_RelayoutLabels()
       const double old_x = lbl->GetXPosition();
       double dw = old_w - new_w; if(dw < 0.0) dw = -dw;
       double dx = old_x - new_x; if(dx < 0.0) dx = -dx;
-      if((dw < 0.5) && (dx < 0.5)) continue;
+      // Always shrink legends that already exceeded the SkinCanvas compact gate / neighbour slot.
+      if((dw < 0.5) && (dx < 0.5) && (old_w <= XTRACEMONITOR_LAYOUT_TOOLBAR_LBL_MAX_W + 0.5)) continue;
 
       // Wipe previous legend AABB (page fill) so a wider DE string does not leave clipped glyphs.
+      // Keep the wipe inside the legend band (no upward pad into the bubble) and clamp
+      // horizontally to this slot so neighbour icons are not page-filled.
       if(skin && skin->GetCanvas())
         {
           GRP2DCANVAS* canvas = skin->GetCanvas();
-          const double pad = 2.0;
+          const double pad = 1.0;
+          const double slot_l = btn_x - ((XTRACEMONITOR_LAYOUT_TOOLBAR_PITCH - btn_w) * 0.5);
+          const double slot_r = slot_l + XTRACEMONITOR_LAYOUT_TOOLBAR_PITCH;
+
           double left   = UI_BOUNDARYLINE_EdgeLeft  (old_x, old_w) - pad;
           double right  = UI_BOUNDARYLINE_EdgeRight (old_x, old_w) + pad;
-          double top    = UI_BOUNDARYLINE_EdgeTop   (lbl_y, lbl_h) - pad;
+          double top    = UI_BOUNDARYLINE_EdgeTop   (lbl_y, lbl_h);
           double bottom = UI_BOUNDARYLINE_EdgeBottom(lbl_y, lbl_h) + pad;
           // Also cover the new AABB if it grew/shifted.
           double nleft   = UI_BOUNDARYLINE_EdgeLeft  (new_x, new_w) - pad;
           double nright  = UI_BOUNDARYLINE_EdgeRight (new_x, new_w) + pad;
           if(nleft  < left)  left  = nleft;
           if(nright > right) right = nright;
+          if(left  < slot_l) left  = slot_l;
+          if(right > slot_r) right = slot_r;
 
           XBYTE pr = 24, pg = 28, pb = 36, pa = 255;
           if(layout->GetBackground() && layout->GetBackground()->GetColor() &&
@@ -4021,7 +4094,7 @@ bool XTRACEMONITOR::Toolbar_RelayoutLabels()
           canvas->SetFillColor(&fill);
           canvas->SetLineColor(&noline);
           canvas->SetLineWidth(1.0f);
-          if(bottom > top) canvas->Rectangle(left, bottom, right, top, true);
+          if((bottom > top) && (right > left)) canvas->Rectangle(left, bottom, right, top, true);
 
           // After opaque page wipe: drop TextBackdrop without restore (same as InternetStatus_PaintCluster).
           skin->DiscardTextBackdrop(txt);
@@ -4056,6 +4129,225 @@ bool XTRACEMONITOR::Toolbar_RelayoutLabels()
       txt->SetMustReDraw(true);
       lbl->SetMustReDraw(true);
       GEN_USERINTERFACE.Elements_SetToRedraw(lbl, true);
+      any = true;
+    }
+
+  return any;
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool XTRACEMONITOR::Toolbar_PreserveBubbles()
+* @brief      Keep toolbar PNG bubbles off a global MustReDraw cascade.
+* @note       Elements_SetToRedraw marks every root dirty. If all toolbar MULTIOPTIONs enter
+*             Draw_MultiOption's MustReDraw peel together, each calls
+*             OptionBackdrop_InvalidateOverlapping(..., force) and drops neighbours' Anim/Option
+*             backdrops without restoring. The next ungated face paint then PutBitmapAlpha's the
+*             glass PNG onto itself — opacity stacks (language change, modal open/close, …).
+*             Call after any global SetToRedraw; legends/modals still redraw.
+* @ingroup    UTILITIES
+*
+*---------------------------------------------------------------------------------------------------------------------*/
+bool XTRACEMONITOR::Toolbar_PreserveBubbles()
+{
+  static XCHAR* btns[] =
+    {
+      NL("stop-btn")        ,
+      NL("run-btn")         ,
+      NL("filter-btn")      ,
+      NL("filter-active-btn"),
+      NL("clear-btn")       ,
+      NL("delstatus-btn")   ,
+      NL("save-btn")        ,
+      NL("dyndns-btn")      ,
+      NL("config-btn")      ,
+      NL("exit-btn")        ,
+    };
+
+  // Iterative clear (root + faces + image/anim children) — avoid MustReDraw peel cascade.
+  bool any = false;
+  for(XDWORD i=0; i<(XDWORD)(sizeof(btns)/sizeof(btns[0])); i++)
+    {
+      UI_ELEMENT* btn = GEN_USERINTERFACE.Element_Get(btns[i], UI_ELEMENT_TYPE_MULTIOPTION);
+      if(!btn) continue;
+
+      btn->SetMustReDraw(false);
+      XVECTOR<UI_ELEMENT*>* faces = btn->GetComposeElements();
+      if(faces)
+        {
+          for(XDWORD f=0; f<faces->GetSize(); f++)
+            {
+              UI_ELEMENT* face = faces->Get(f);
+              if(!face) continue;
+              face->SetMustReDraw(false);
+              XVECTOR<UI_ELEMENT*>* kids = face->GetComposeElements();
+              if(!kids) continue;
+              for(XDWORD k=0; k<kids->GetSize(); k++)
+                {
+                  UI_ELEMENT* kid = kids->Get(k);
+                  if(!kid) continue;
+                  kid->SetMustReDraw(false);
+                  XVECTOR<UI_ELEMENT*>* grand = kid->GetComposeElements();
+                  if(!grand) continue;
+                  for(XDWORD g=0; g<grand->GetSize(); g++)
+                    {
+                      UI_ELEMENT* leaf = grand->Get(g);
+                      if(leaf) leaf->SetMustReDraw(false);
+                    }
+                }
+            }
+        }
+      any = true;
+    }
+
+  return any;
+}
+
+
+/**-------------------------------------------------------------------------------------------------------------------
+*
+* @fn         bool XTRACEMONITOR::Toolbar_ReseedBubbles()
+* @brief      Page-seed each toolbar glass bubble and paint it once (no alpha stack).
+* @note       Opening a modal dirties every MULTIOPTION; the MustReDraw peel drops neighbours'
+*             AnimBackdrops and the pressed-face PNG blends onto itself. Call after
+*             Toolbar_PreserveBubbles(): opaque page fill under each slot, discard caches, Draw
+*             one bubble at a time so Capture sees page-only.
+* @ingroup    UTILITIES
+*
+*---------------------------------------------------------------------------------------------------------------------*/
+bool XTRACEMONITOR::Toolbar_ReseedBubbles()
+{
+  struct SLOT { XCHAR* btn; XCHAR* lbl; };
+  static SLOT slots[] =
+    {
+      { NL("stop-btn")        , NL("runstop-lbl")   },
+      { NL("run-btn")         , NL("runstop-lbl")   },
+      { NL("filter-btn")      , NL("filter-lbl")    },
+      { NL("filter-active-btn"), NL("filter-lbl")   },
+      { NL("clear-btn")       , NL("clear-lbl")     },
+      { NL("delstatus-btn")   , NL("delstatus-lbl") },
+      { NL("save-btn")        , NL("save-lbl")      },
+      { NL("dyndns-btn")      , NL("dyndns-lbl")    },
+      { NL("config-btn")      , NL("config-lbl")    },
+      { NL("exit-btn")        , NL("exit-lbl")      },
+    };
+
+  UI_LAYOUT* layout = GEN_USERINTERFACE.Layouts_Get(NL("xtracemonitor"));
+  if(!layout || !layout->GetSkin() || layout->GetSkin()->GetDrawMode() != UI_SKIN_DRAWMODE_CANVAS) return false;
+
+  UI_SKINCANVAS* skin = (UI_SKINCANVAS*)layout->GetSkin();
+  GRP2DCANVAS*   canvas = skin ? skin->GetCanvas() : NULL;
+  if(!skin || !canvas) return false;
+
+  XBYTE pr = 24, pg = 28, pb = 36, pa = 255;
+  if(layout->GetBackground() && layout->GetBackground()->GetColor() && layout->GetBackground()->GetColor()->IsValid())
+    {
+      UI_COLOR* page = layout->GetBackground()->GetColor();
+      pr = page->GetRed(); pg = page->GetGreen(); pb = page->GetBlue(); pa = page->GetAlpha();
+    }
+  GRP2DCOLOR_RGBA8 fill(pr, pg, pb, pa);
+  GRP2DCOLOR_RGBA8 noline(0, 0, 0, 0);
+
+  bool any = false;
+
+  for(XDWORD i=0; i<(XDWORD)(sizeof(slots)/sizeof(slots[0])); i++)
+    {
+      UI_ELEMENT* btn = GEN_USERINTERFACE.Element_Get(slots[i].btn, UI_ELEMENT_TYPE_MULTIOPTION);
+      if(!btn || !btn->IsVisible() || !btn->GetBoundaryLine()) continue;
+
+      double x = btn->GetXPosition();
+      double y = btn->GetYPosition();
+      double w = btn->GetBoundaryLine()->width;
+      double h = btn->GetBoundaryLine()->height;
+      const double pad = (double)UI_SKINCANVAS_PRESELECT_MAXEDGE;
+      double left   = UI_BOUNDARYLINE_EdgeLeft  (x, w) - pad;
+      double right  = UI_BOUNDARYLINE_EdgeRight (x, w) + pad;
+      double top    = UI_BOUNDARYLINE_EdgeTop   (y, h) - pad;
+      double bottom = UI_BOUNDARYLINE_EdgeBottom(y, h) + pad;
+
+      UI_ELEMENT* legend = GEN_USERINTERFACE.Element_Get(slots[i].lbl, UI_ELEMENT_TYPE_FORM);
+      if(legend && legend->GetBoundaryLine())
+        {
+          double legend_top = UI_BOUNDARYLINE_EdgeTop(legend->GetYPosition(), legend->GetBoundaryLine()->height);
+          if(bottom > legend_top) bottom = legend_top;
+        }
+
+      if(bottom > top)
+        {
+          canvas->SetFillColor(&fill);
+          canvas->SetLineColor(&noline);
+          canvas->SetLineWidth(1.0f);
+          canvas->Rectangle(left, bottom, right, top, true);
+        }
+
+      XVECTOR<UI_ELEMENT*>* faces = btn->GetComposeElements();
+      if(faces)
+        {
+          for(XDWORD f=0; f<faces->GetSize(); f++)
+            {
+              UI_ELEMENT* face = faces->Get(f);
+              if(!face) continue;
+              skin->DiscardOptionBackdrop(face);
+              face->SetMustReDraw(true);
+
+              XVECTOR<UI_ELEMENT*>* kids = face->GetComposeElements();
+              if(!kids) continue;
+              for(XDWORD k=0; k<kids->GetSize(); k++)
+                {
+                  UI_ELEMENT* kid = kids->Get(k);
+                  if(!kid) continue;
+                  if(kid->GetType() == UI_ELEMENT_TYPE_ANIMATION) skin->DiscardAnimBackdrop(kid);
+                  if(kid->GetType() == UI_ELEMENT_TYPE_OPTION)    skin->DiscardOptionBackdrop(kid);
+                  kid->SetMustReDraw(true);
+                  XVECTOR<UI_ELEMENT*>* grand = kid->GetComposeElements();
+                  if(!grand) continue;
+                  for(XDWORD g=0; g<grand->GetSize(); g++)
+                    {
+                      UI_ELEMENT* leaf = grand->Get(g);
+                      if(!leaf) continue;
+                      if(leaf->GetType() == UI_ELEMENT_TYPE_ANIMATION) skin->DiscardAnimBackdrop(leaf);
+                      leaf->SetMustReDraw(true);
+                    }
+                }
+            }
+        }
+
+      btn->SetMustReDraw(true);
+      skin->Draw(btn);
+      btn->SetMustReDraw(false);
+
+      if(faces)
+        {
+          for(XDWORD f=0; f<faces->GetSize(); f++)
+            {
+              UI_ELEMENT* face = faces->Get(f);
+              if(!face) continue;
+              face->SetMustReDraw(false);
+              XVECTOR<UI_ELEMENT*>* kids = face->GetComposeElements();
+              if(!kids) continue;
+              for(XDWORD k=0; k<kids->GetSize(); k++)
+                {
+                  UI_ELEMENT* kid = kids->Get(k);
+                  if(!kid) continue;
+                  kid->SetMustReDraw(false);
+                  XVECTOR<UI_ELEMENT*>* grand = kid->GetComposeElements();
+                  if(!grand) continue;
+                  for(XDWORD g=0; g<grand->GetSize(); g++)
+                    {
+                      UI_ELEMENT* leaf = grand->Get(g);
+                      if(leaf) leaf->SetMustReDraw(false);
+                    }
+                }
+            }
+        }
+
+      if(legend)
+        {
+          legend->SetMustReDraw(true);
+          GEN_USERINTERFACE.Elements_SetToRedraw(legend, true);
+        }
+
       any = true;
     }
 
@@ -4241,12 +4533,17 @@ bool XTRACEMONITOR::UserInterface_AfterLanguageChange()
   UI_LAYOUT* xtm = GEN_USERINTERFACE.Layouts_Get(NL("xtracemonitor"));
   if(xtm) xtm->Elements_SetToRedraw();
 
+  // Do not let toolbar glass bubbles join that dirt pass (alpha stack on language change).
+  Toolbar_PreserveBubbles();
+
   UI_LAYOUT* cfg = GEN_USERINTERFACE.Layouts_Get(NL("config_modal"));
   if(cfg) cfg->Elements_SetToRedraw();
   UI_LAYOUT* flt = GEN_USERINTERFACE.Layouts_Get(NL("filters_modal"));
   if(flt) flt->Elements_SetToRedraw();
   UI_LAYOUT* abt = GEN_USERINTERFACE.Layouts_Get(NL("about_modal"));
   if(abt) abt->Elements_SetToRedraw();
+  UI_LAYOUT* sav = GEN_USERINTERFACE.Layouts_Get(NL("save_modal"));
+  if(sav) sav->Elements_SetToRedraw();
   UI_LAYOUT* dyn = GEN_USERINTERFACE.Layouts_Get(NL("dyndns_modal"));
   if(dyn) dyn->Elements_SetToRedraw();
 
@@ -4323,6 +4620,7 @@ bool XTRACEMONITOR::ApplyColorTheme(int colortheme)
                                       !layout->GetNameID()->Compare(NL("config_modal") , true) ||
                                       !layout->GetNameID()->Compare(NL("filters_modal"), true) ||
                                       !layout->GetNameID()->Compare(NL("about_modal")  , true) ||
+                                      !layout->GetNameID()->Compare(NL("save_modal")   , true) ||
                                       !layout->GetNameID()->Compare(NL("dyndns_modal") , true));
           if(!is_app_layout) continue;
 
@@ -4933,6 +5231,9 @@ bool XTRACEMONITOR::UserInterface_ElementSelected(UI_ELEMENT* element)
     {
       Toolbar_SetWorkingMode(false);
       OpStatus_Log(XTRACEMONITOR_TRANSLATEID_XTRACEMONITOR_WORKINGMODE_OFF_PAUSED);
+      // Press peel InvalidateOverlapping drops neighbour Anim/Option caches → glass PNG stacks.
+      Toolbar_PreserveBubbles();
+      Toolbar_ReseedBubbles();
       return true;
     }
 
@@ -4940,6 +5241,8 @@ bool XTRACEMONITOR::UserInterface_ElementSelected(UI_ELEMENT* element)
     {
       Toolbar_SetWorkingMode(true);
       OpStatus_Log(XTRACEMONITOR_TRANSLATEID_XTRACEMONITOR_WORKINGMODE_ON);
+      Toolbar_PreserveBubbles();
+      Toolbar_ReseedBubbles();
       return true;
     }
 
@@ -4947,6 +5250,8 @@ bool XTRACEMONITOR::UserInterface_ElementSelected(UI_ELEMENT* element)
     {
       origins.ClearSelectedHistory();
       OpStatus_Log(XTRACEMONITOR_TRANSLATEID_XTRACEMONITOR_CLEAR_CONSOLE);
+      Toolbar_PreserveBubbles();
+      Toolbar_ReseedBubbles();
       return true;
     }
 
@@ -4954,22 +5259,45 @@ bool XTRACEMONITOR::UserInterface_ElementSelected(UI_ELEMENT* element)
     {
       origins.ClearSelectedStatus();
       OpStatus_Log(XTRACEMONITOR_TRANSLATEID_XTRACEMONITOR_DEL_VAR_STATUS);
+      Toolbar_PreserveBubbles();
+      Toolbar_ReseedBubbles();
       return true;
     }
 
   if(!name->Compare(NL("save-btn"), true))
     {
-      XSTRING saved_name;
-
-      if(origins.SaveSelectedConsole(&saved_name))
-        {
-          OpStatus_Log(XTRACEMONITOR_TRANSLATEID_XTRACEMONITOR_OPSTATUS_SAVE_CONSOLE_OK, saved_name.Get());
-        }
-       else
+      XSTRING save_name;
+      if(!origins.GetSelectedSaveFileName(save_name) || save_name.IsEmpty())
         {
           OpStatus_Log(XTRACEMONITOR_TRANSLATEID_XTRACEMONITOR_OPSTATUS_SAVE_CONSOLE_ERR);
+          if(element) element->SetSelected(false);
+          Toolbar_PreserveBubbles();
+          Toolbar_ReseedBubbles();
+          return true;
         }
 
+      // Arm modal like About (no nested Flush). Hold a few idle frames, then save + Hide.
+      if(!form_save.Show(save_name.Get()))
+        {
+          OpStatus_Log(XTRACEMONITOR_TRANSLATEID_XTRACEMONITOR_OPSTATUS_SAVE_CONSOLE_ERR);
+          if(element) element->SetSelected(false);
+          Toolbar_PreserveBubbles();
+          Toolbar_ReseedBubbles();
+          return true;
+        }
+      save_pending_name = save_name;
+      save_hold_frames  = 4;   // ~4 presents so the dialog is visible before I/O
+      save_pending      = true;
+      if(element) element->SetSelected(false);
+      return true;
+    }
+
+  if(!name->Compare(NL("exit-btn"), true))
+    {
+      // Same contract as custom chrome CLOSE (X).
+      PersistScreenGeometryToCFG();
+      screen_geometry_persisted = true;
+      SetExitType(APPFLOWBASE_EXITTYPE_BY_USER);
       return true;
     }
 
@@ -5039,6 +5367,11 @@ bool XTRACEMONITOR::UserInterface_ChangeLiteralText(UI_ELEMENT_TEXT* element_tex
   if(!maskvalue->Compare(NL("BTN_CONFIG"), true))
     {
       maskresolved->Set(TL(XTRACEMONITOR_TRANSLATEID_XTRACEMONITOR_BTN_CONFIG));
+    }
+
+  if(!maskvalue->Compare(NL("BTN_EXIT"), true))
+    {
+      maskresolved->Set(TL(XTRACEMONITOR_TRANSLATEID_XTRACEMONITOR_BTN_EXIT));
     }
 
   return true;
@@ -5290,6 +5623,10 @@ void XTRACEMONITOR::Clean()
   workingmode               = true;
   chrome_theme_dirty        = false;
   exitapp                   = false;
+  save_pending              = false;
+  save_writing              = false;
+  save_hold_frames          = 0;
+  save_pending_name.Empty();
   screen_geometry_persisted = false;
   showaboutboot_pending     = false;
 

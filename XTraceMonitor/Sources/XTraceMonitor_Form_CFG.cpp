@@ -821,6 +821,8 @@ bool XTRACEMONITOR_FORM_CFG::Show(bool show)
       GEN_USERINTERFACE.Element_SetModal(config_modal);
       GEN_USERINTERFACE.ModalLayer_Invalidate();
       GEN_USERINTERFACE.Elements_SetToRedraw();
+      owner->Toolbar_PreserveBubbles();
+      owner->Toolbar_ReseedBubbles();
 
       owner->OpStatus_Log(XTRACEMONITOR_TRANSLATEID_XTRACEMONITOR_OPSTATUS_CONFIG_MODAL_OPEN);
     }
@@ -834,7 +836,10 @@ bool XTRACEMONITOR_FORM_CFG::Show(bool show)
       // Modal backdrop may have frozen the toolbar bubble at the pre-modal face; re-apply
       // after the page wipe so Active/Disabled matches the committed DynDNS flag.
       ApplyDynDNSToolbarButton(dyndns_active_committed);
+      // Page wipe cleared the glass PNGs: global SetToRedraw would alpha-stack them — reseed one-by-one.
       GEN_USERINTERFACE.Elements_SetToRedraw();
+      owner->Toolbar_PreserveBubbles();
+      owner->Toolbar_ReseedBubbles();
 
       // Page was wiped: rebuild net-status from committed CFG (UDP/target) + live internet values.
       owner->InternetStatus_Update(true);

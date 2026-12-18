@@ -1,0 +1,1 @@
+room=55 ego=16,163 score=1 delay=2 hold=1

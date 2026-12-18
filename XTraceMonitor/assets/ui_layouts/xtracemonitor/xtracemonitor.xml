@@ -70,7 +70,7 @@
       <element name="runstop-txt" type="text" xpos="center" ypos="center" text-align="center" sizefont="11" color="label_ink">#[BTN_STOP]</element>
     </element>
 
-    <!-- Toolbar order (pitch 81): Run/Stop, Filtro, Limpiar, Borrar estado, Guardar, DynDNS, Configuracion. -->
+    <!-- Toolbar order (pitch 81): Run/Stop, Filtro, Limpiar, Borrar estado, Guardar, DynDNS, Configuracion, Exit. -->
     <element name="filter-btn" type="multioption" xpos="210" ypos="112" width="72" height="72">
       <element type="button" name="filter-btn" selectablestatus="active">
         <element type="animation"><image width="72" height="72">Filtros/Active.png</image></element>
@@ -388,6 +388,24 @@
     </element>
     <element name="config-lbl" type="form" xpos="608" ypos="126" width="86" height="14" backgroundcolor="0,0,0,0">
       <element type="text" xpos="center" ypos="center" sizefont="11" color="label_ink">#[BTN_CONFIG]</element>
+    </element>
+
+    <element name="exit-btn" type="multioption" xpos="696" ypos="112" width="72" height="72">
+      <element type="button" name="exit-btn" selectablestatus="active">
+        <element type="animation"><image width="72" height="72">Exit/Active.png</image></element>
+      </element>
+      <element type="button" name="exit-btn" selectablestatus="preselect">
+        <element type="animation"><image width="72" height="72">Exit/Preselected.png</image></element>
+      </element>
+      <element type="button" name="exit-btn" selectablestatus="selected">
+        <element type="animation"><image width="72" height="72">Exit/Pressed.png</image></element>
+      </element>
+      <element type="button" name="exit-btn" selectablestatus="deactive">
+        <element type="animation"><image width="72" height="72">Exit/Disabled.png</image></element>
+      </element>
+    </element>
+    <element name="exit-lbl" type="form" xpos="689" ypos="126" width="86" height="14" backgroundcolor="0,0,0,0">
+      <element type="text" xpos="center" ypos="center" sizefont="11" color="label_ink">#[BTN_EXIT]</element>
     </element>
 
     <element name="netstatus" type="form" xpos="834" ypos="120" width="280" height="54"
@@ -841,6 +859,19 @@
           <element type="animation" width="160" height="53"><image width="160" height="53">Aceptar/Disabled.png</image></element>
         </element>
       </element>
+    </element>
+
+  </layout>
+
+  <layout name="save_modal">
+
+    <element name="save_modal" type="form" class="save-modal" xpos="300" ypos="420" width="600" height="160" visible="0"
+             roundrect="8" border-width="1" border-color="frame_line" bckgrdcolor="24,28,36"
+             overflow-y="hidden" overflow-x="hidden">
+      <element name="save_modal_title" type="text" class="form-title" xpos="16" ypos="116" width="568" height="28"
+               sizefont="18" color="label_ink">#[TRANSLATE_216]</element>
+      <element name="save_modal_body" type="text" xpos="24" ypos="40" width="552" height="60"
+               sizefont="14" color="label_ink" text-align="left" backgroundcolor="0,0,0,0">#[TRANSLATE_217]</element>
     </element>
 
   </layout>

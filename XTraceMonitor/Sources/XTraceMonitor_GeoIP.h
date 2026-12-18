@@ -66,7 +66,8 @@ enum XTRACEMONITOR_GEOMAP_STATE
   #define XTRACEMONITOR_GEOMAP_HEIGHT   140
 #endif
 #ifndef XTRACEMONITOR_GEOMAP_ZOOM
-  #define XTRACEMONITOR_GEOMAP_ZOOM     11
+  // 3 ≈ full-country frame at tooltip width 240 (pin stays on the city).
+  #define XTRACEMONITOR_GEOMAP_ZOOM     3
 #endif
 
 /*---- CLASS ---------------------------------------------------------------------------------------------------------*/

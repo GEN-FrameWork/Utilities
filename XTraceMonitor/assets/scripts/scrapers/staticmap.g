@@ -47,7 +47,7 @@ int main()
     }
   if(zoom <= 0)
     {
-      zoom = 11;
+      zoom = 3;
     }
 
   Scraper_SetResult("ok", "0");
@@ -75,10 +75,12 @@ int main()
   hstr = SPrintf("", "%d", height);
   zstr = SPrintf("", "%d", zoom);
 
-  // Primary: gui.farm static PNG (pin on place; width + 16:9 ratio).
+  // Primary: gui.farm static PNG (pin on coords; width + 16:9).
+  // labels=hide: OpenFreeMap place-name glyphs often render as tofu boxes (□□□) in the PNG.
+  // Pin label= is skipped for the same reason; city/region/country stay in the XTM tooltip text.
   url = "https://gui.farm/tools/map-generator.png?place=";
   url = AddString(url, place);
-  url = AddString(url, "&mode=light&color=red&ratio=16:9&width=");
+  url = AddString(url, "&mode=light&color=red&ratio=16:9&labels=hide&width=");
   url = AddString(url, wstr);
   url = AddString(url, "&zoom=");
   url = AddString(url, zstr);

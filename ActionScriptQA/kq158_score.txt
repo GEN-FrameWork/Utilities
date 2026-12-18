@@ -1,0 +1,1 @@
+score=0/158 room=83 ego=75,130 score=0 delay=2 hold=1

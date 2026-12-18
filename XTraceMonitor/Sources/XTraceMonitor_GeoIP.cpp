@@ -437,7 +437,8 @@ bool XTRACEMONITOR_GEOIP::FormatTooltipText(XDWORD publicIP, XSTRING& out)
       // Full-width map, one blank line, then public IP + location + operator.
       // After ![IMAGE] the TextBox caret is already on the first line under the map; the \n
       // advances one more line so the IP sits below a blank row (same 6 px padding as the tip).
-      out.Format(NL("![IMAGE %s]\n%s\n%s\nOperador: %s"), image_ref.Get(), ipstr.Get(), address.Get(), oper.Get());
+      // OSM credit as UI text (providers may burn broken glyphs into the PNG; no safe worker-side edit).
+      out.Format(NL("![IMAGE %s]\n%s\n%s\nOperador: %s\nOpenStreetMap"), image_ref.Get(), ipstr.Get(), address.Get(), oper.Get());
     }
    else if(entry.map_state == XTRACEMONITOR_GEOMAP_STATE_PENDING)
     {
@@ -613,10 +614,16 @@ bool XTRACEMONITOR_GEOIP::PumpOneMap()
   XPATH xpath;
   xpath = outpath.Get();
 
+  // No pin label string: gui.farm basemap/pin captions often bake missing-glyph boxes into the PNG.
+  // City / region / country remain in FormatTooltipText under the image.
   DIOSTATICMAP_RESULT mapresult;
-  const bool ok = mapscraper.Get(latitude, longitude, xpath, mapresult,
-                                 XTRACEMONITOR_GEOMAP_WIDTH, XTRACEMONITOR_GEOMAP_HEIGHT, XTRACEMONITOR_GEOMAP_ZOOM,
-                                 NULL, DIOSCRAPERWEBSTATICMAP_MAXTIMEOUT, true);
+  bool ok = mapscraper.Get(latitude, longitude, xpath, mapresult,
+                           XTRACEMONITOR_GEOMAP_WIDTH, XTRACEMONITOR_GEOMAP_HEIGHT, XTRACEMONITOR_GEOMAP_ZOOM,
+                           NULL, DIOSCRAPERWEBSTATICMAP_MAXTIMEOUT, true);
+
+  // Do not post-process the PNG on this worker with GRPBITMAP/AGG: that path is not
+  // thread-safe with the UI renderer and freezes the app ("no responde") on map fetch.
+  // Providers may still bake OSM credit; tooltip shows a readable © line instead.
 
   mutex->Lock();
   entry = FindEntry(publicIP);

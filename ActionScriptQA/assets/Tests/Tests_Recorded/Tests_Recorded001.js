@@ -32,19 +32,33 @@ function ApplyWindowLayout(appname, windowtitle, winx, winy, winw, winh)
     {
       if(havegeo)
         {
-          // Atomic move+resize (outer pos + client size) then focus.
+          // Resize then ALWAYS force outer position (resize paths can leave a stale placement).
           okgeo = Screen_SetGeometry(appname, windowtitle, winx, winy, winw, winh);
           if(!okgeo)
             {
-              okgeo = Screen_SetPosition(appname, windowtitle, winx, winy);
-              okgeo = Screen_Resize(appname, windowtitle, winw, winh) && okgeo;
+              okgeo = Screen_Resize(appname, windowtitle, winw, winh);
             }
-          Sleep(120);
-          if(Screen_GetPosXY(appname, windowtitle, gotx, goty, 500) == 0)
+          Screen_SetPosition(appname, windowtitle, winx, winy);
+          Sleep(200);
+          Screen_SetPosition(appname, windowtitle, winx, winy);
+          Sleep(80);
+          if(Screen_GetPosXY(appname, windowtitle, gotx, goty, 800) == 0)
             {
               var dx = gotx.value - winx; if(dx < 0) dx = -dx;
               var dy = goty.value - winy; if(dy < 0) dy = -dy;
-              if((dx > 12) || (dy > 12)) okgeo = false;
+              okgeo = ((dx <= 12) && (dy <= 12));
+              if(!okgeo)
+                {
+                  Screen_SetPosition(appname, windowtitle, winx, winy);
+                  Sleep(120);
+                  if(Screen_GetPosXY(appname, windowtitle, gotx, goty, 500) == 0)
+                    {
+                      dx = gotx.value - winx; if(dx < 0) dx = -dx;
+                      dy = goty.value - winy; if(dy < 0) dy = -dy;
+                      okgeo = ((dx <= 12) && (dy <= 12));
+                    }
+                   else okgeo = false;
+                }
             }
            else okgeo = false;
         }
@@ -55,7 +69,7 @@ function ApplyWindowLayout(appname, windowtitle, winx, winy, winw, winh)
       Console_Printf("[Tests] layout retry %d focus=%s geo=%s (want %d,%d got %d,%d)\n", attempt, okfocus ? "ok" : "fail", okgeo ? "ok" : "fail", winx, winy, gotx.value, goty.value);
     }
 
-  if(havegeo) Console_Printf("[Tests] Geometry pos %d,%d client %dx%d\n", winx, winy, winw, winh);
+  if(havegeo) Console_Printf("[Tests] Geometry pos %d,%d client %dx%d (got %d,%d)\n", winx, winy, winw, winh, gotx.value, goty.value);
   Console_Printf("[Tests] Focus %s\n", okfocus ? "ok" : "fail");
   return (okgeo && okfocus);
 }
@@ -116,8 +130,8 @@ function EnsureApplication_kingsquest_exe()
   var appname     = "kingsquest.exe";
   var apppath     = "D:/KingsQuest/kingsquest.exe";
   var windowtitle     = "KingsQuest";
-  var winx        = 112;
-  var winy        = 212;
+  var winx        = 100;
+  var winy        = 69;
   var winw        = 640;
   var winh        = 400;
   var key         = appname;
@@ -150,12 +164,13 @@ function EnsureApplication_kingsquest_exe()
         }
 
       Console_Printf("[Tests] Started %s\n", apppath);
-      Sleep(500);
+      Sleep(1200);
     }
 
   if(!ApplyWindowLayout(appname, windowtitle, winx, winy, winw, winh))
     {
-      Console_Printf("[Tests] WARN layout/focus incomplete for %s / %s\n", appname, windowtitle);
+      Console_Printf("[Tests] FAIL layout/focus for %s / %s\n", appname, windowtitle);
+      return false;
     }
   __qa_application_ready[key] = true;
   Console_Printf("[Tests] Ready: %s / %s\n", appname, windowtitle);
@@ -169,8 +184,8 @@ function Timed_001()
   var appname     = "kingsquest.exe";
   var apppath     = "D:/KingsQuest/kingsquest.exe";
   var windowtitle     = "KingsQuest";
-  var winx        = 112;
-  var winy        = 212;
+  var winx        = 100;
+  var winy        = 69;
   var winw        = 640;
   var winh        = 400;
   var outx = { value: 0 };
@@ -216,130 +231,37 @@ function Timed_001()
     }
 
   // Application is started/focused from main() via EnsureApplication_<app>() before this test.
-  ApplyWindowLayout(appname, windowtitle, winx, winy, winw, winh);
+  if(!ApplyWindowLayout(appname, windowtitle, winx, winy, winw, winh))
+    {
+      Console_Printf("[Tests] FAIL layout/focus before %s\n", session);
+      if(listloaded) TraceTests_DeleteAll();
+      if(evidenceok) EvidenceEnd();
+      return;
+    }
   // Tighter match reduces false positives on small placeholder / icon crops.
   Screen_SetBmpFindCFG(8, 25);
 
   var actions = [
-    { type: "keydown", value: "SPACEBAR", delayms: 7382 },
-    { type: "keyup", value: "SPACEBAR", delayms: 62 },
-    { type: "keydown", value: "DOWN ARROW", delayms: 1513 },
+    { type: "keydown", value: "SPACEBAR", delayms: 4231 },
+    { type: "keyup", value: "SPACEBAR", delayms: 125 },
+    { type: "keydown", value: "DOWN ARROW", delayms: 2340 },
+    { type: "keyup", value: "DOWN ARROW", delayms: 94 },
+    { type: "keydown", value: "RIGHT ARROW", delayms: 649 },
+    { type: "keyup", value: "RIGHT ARROW", delayms: 141 },
+    { type: "keydown", value: "DOWN ARROW", delayms: 448 },
     { type: "keyup", value: "DOWN ARROW", delayms: 125 },
-    { type: "keydown", value: "RIGHT ARROW", delayms: 767 },
-    { type: "keyup", value: "RIGHT ARROW", delayms: 125 },
-    { type: "keydown", value: "DOWN ARROW", delayms: 713 },
-    { type: "keyup", value: "DOWN ARROW", delayms: 110 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 2443 },
-    { type: "keyup", value: "LEFT ARROW", delayms: 234 },
-    { type: "keydown", value: "DOWN ARROW", delayms: 904 },
-    { type: "keyup", value: "DOWN ARROW", delayms: 172 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 1356 },
-    { type: "keyup", value: "LEFT ARROW", delayms: 172 },
-    { type: "keydown", value: "DOWN ARROW", delayms: 2021 },
-    { type: "keyup", value: "DOWN ARROW", delayms: 110 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 171 },
-    { type: "keyup", value: "LEFT ARROW", delayms: 187 },
-    { type: "keydown", value: "UP ARROW", delayms: 12721 },
-    { type: "keyup", value: "UP ARROW", delayms: 125 },
-    { type: "text", value: "o", delayms: 4354 },
-    { type: "text", value: "p", delayms: 247 },
-    { type: "text", value: "e", delayms: 171 },
-    { type: "text", value: "n", delayms: 205 },
-    { type: "keydown", value: "SPACEBAR", delayms: 1126 },
-    { type: "keyup", value: "SPACEBAR", delayms: 94 },
-    { type: "text", value: "d", delayms: 356 },
-    { type: "text", value: "o", delayms: 163 },
-    { type: "text", value: "o", delayms: 228 },
-    { type: "text", value: "r", delayms: 139 },
-    { type: "keydown", value: "ENTER", delayms: 895 },
-    { type: "keyup", value: "ENTER", delayms: 78 },
-    { type: "keydown", value: "ENTER", delayms: 3394 },
-    { type: "keyup", value: "ENTER", delayms: 109 },
-    { type: "keydown", value: "UP ARROW", delayms: 1122 },
-    { type: "keyup", value: "UP ARROW", delayms: 125 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 13214 },
+    { type: "keydown", value: "LEFT ARROW", delayms: 2799 },
+    { type: "keyup", value: "LEFT ARROW", delayms: 156 },
+    { type: "keydown", value: "DOWN ARROW", delayms: 448 },
+    { type: "keyup", value: "DOWN ARROW", delayms: 156 },
+    { type: "keydown", value: "LEFT ARROW", delayms: 471 },
+    { type: "keyup", value: "LEFT ARROW", delayms: 203 },
+    { type: "keydown", value: "DOWN ARROW", delayms: 656 },
+    { type: "keyup", value: "DOWN ARROW", delayms: 141 },
+    { type: "keydown", value: "LEFT ARROW", delayms: 824 },
     { type: "keyup", value: "LEFT ARROW", delayms: 141 },
-    { type: "keydown", value: "UP ARROW", delayms: 8346 },
-    { type: "keyup", value: "UP ARROW", delayms: 140 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 985 },
-    { type: "keyup", value: "LEFT ARROW", delayms: 140 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 7004 },
-    { type: "keyup", value: "LEFT ARROW", delayms: 125 },
-    { type: "text", value: "l", delayms: 2134 },
-    { type: "text", value: "o", delayms: 248 },
-    { type: "text", value: "o", delayms: 157 },
-    { type: "text", value: "k", delayms: 721 },
-    { type: "keydown", value: "SPACEBAR", delayms: 185 },
-    { type: "keyup", value: "SPACEBAR", delayms: 94 },
-    { type: "text", value: "k", delayms: 1296 },
-    { type: "text", value: "i", delayms: 188 },
-    { type: "text", value: "n", delayms: 217 },
-    { type: "text", value: "g", delayms: 331 },
-    { type: "keydown", value: "ENTER", delayms: 1761 },
-    { type: "keyup", value: "ENTER", delayms: 78 },
-    { type: "keydown", value: "ENTER", delayms: 2960 },
-    { type: "keyup", value: "ENTER", delayms: 141 },
-    { type: "text", value: "b", delayms: 3258 },
-    { type: "text", value: "o", delayms: 215 },
-    { type: "text", value: "w", delayms: 437 },
-    { type: "keydown", value: "ENTER", delayms: 713 },
-    { type: "keyup", value: "ENTER", delayms: 94 },
-    { type: "keydown", value: "ENTER", delayms: 3218 },
-    { type: "keyup", value: "ENTER", delayms: 141 },
-    { type: "keydown", value: "UP ARROW", delayms: 2133 },
-    { type: "keyup", value: "UP ARROW", delayms: 125 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 609 },
-    { type: "keyup", value: "LEFT ARROW", delayms: 125 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 358 },
-    { type: "keyup", value: "LEFT ARROW", delayms: 78 },
-    { type: "keydown", value: "UP ARROW", delayms: 568 },
-    { type: "keyup", value: "UP ARROW", delayms: 109 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 496 },
-    { type: "keyup", value: "LEFT ARROW", delayms: 141 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 327 },
-    { type: "keyup", value: "LEFT ARROW", delayms: 125 },
-    { type: "text", value: "t", delayms: 1586 },
-    { type: "text", value: "a", delayms: 674 },
-    { type: "text", value: "l", delayms: 222 },
-    { type: "text", value: "k", delayms: 282 },
-    { type: "keydown", value: "SPACEBAR", delayms: 686 },
-    { type: "keyup", value: "SPACEBAR", delayms: 94 },
-    { type: "text", value: "k", delayms: 375 },
-    { type: "text", value: "i", delayms: 218 },
-    { type: "text", value: "n", delayms: 184 },
-    { type: "text", value: "g", delayms: 266 },
-    { type: "keydown", value: "ENTER", delayms: 846 },
-    { type: "keyup", value: "ENTER", delayms: 78 },
-    { type: "keydown", value: "ENTER", delayms: 3903 },
-    { type: "keyup", value: "ENTER", delayms: 62 },
-    { type: "keydown", value: "RIGHT ARROW", delayms: 1153 },
-    { type: "keyup", value: "RIGHT ARROW", delayms: 156 },
-    { type: "keydown", value: "DOWN ARROW", delayms: 689 },
-    { type: "keyup", value: "DOWN ARROW", delayms: 125 },
-    { type: "keydown", value: "RIGHT ARROW", delayms: 1624 },
-    { type: "keyup", value: "RIGHT ARROW", delayms: 157 },
-    { type: "keydown", value: "DOWN ARROW", delayms: 2544 },
-    { type: "keyup", value: "DOWN ARROW", delayms: 140 },
-    { type: "keydown", value: "RIGHT ARROW", delayms: 231 },
-    { type: "keyup", value: "RIGHT ARROW", delayms: 171 },
-    { type: "keydown", value: "DOWN ARROW", delayms: 13013 },
-    { type: "keyup", value: "DOWN ARROW", delayms: 125 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 17099 },
-    { type: "keyup", value: "LEFT ARROW", delayms: 125 },
-    { type: "keydown", value: "UP ARROW", delayms: 5730 },
-    { type: "keyup", value: "UP ARROW", delayms: 141 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 354 },
-    { type: "keyup", value: "LEFT ARROW", delayms: 172 },
-    { type: "keydown", value: "UP ARROW", delayms: 361 },
-    { type: "keyup", value: "UP ARROW", delayms: 141 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 686 },
-    { type: "keyup", value: "LEFT ARROW", delayms: 140 },
-    { type: "keydown", value: "UP ARROW", delayms: 972 },
-    { type: "keyup", value: "UP ARROW", delayms: 141 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 692 },
-    { type: "keyup", value: "LEFT ARROW", delayms: 78 },
-    { type: "keydown", value: "LEFT ARROW", delayms: 1979 },
-    { type: "keyup", value: "LEFT ARROW", delayms: 140 }
+    { type: "keydown", value: "LEFT ARROW", delayms: 10720 },
+    { type: "keyup", value: "LEFT ARROW", delayms: 78 }
   ];
 
   if(evidenceok) FileCSV_SetAutoFlush(false);
@@ -351,7 +273,470 @@ function Timed_001()
       var waitms = actions[i].delayms;
       if(waitms == null || waitms == undefined) waitms = 0;
       targetms += waitms;
+      // Never collapse keyup onto keydown when the absolute schedule is late —
+      // zero-length holds are invisible to GetAsyncKeyState (KQ title / walks).
+      if(actions[i].type == "keyup")
+        {
+          var nowms = Timer_GetMilliSeconds();
+          if(targetms < (nowms + waitms)) targetms = nowms + waitms;
+        }
       Timer_WaitUntil(targetms);
+      if((actions[i].type != "keyup") && (actions[i].type != "wait"))
+        {
+          Screen_SetFocus(appname, windowtitle);
+        }
+      stepresult = "PASS";
+      stepdesc = actions[i].type;
+
+      if(actions[i].type == "move")
+        {
+          stepdesc = "move";
+          var layoutwinx = { value: 0 };
+          var layoutwiny = { value: 0 };
+          if(Screen_GetPosXY(appname, windowtitle, layoutwinx, layoutwiny, __qa_timeout_ms) == 0)
+            {
+              InpSim_Mouse_SetPos(layoutwinx.value + actions[i].x, layoutwiny.value + actions[i].y);
+              Console_Printf("[Tests] Move to %d,%d\n", layoutwinx.value + actions[i].x, layoutwiny.value + actions[i].y);
+            }
+           else
+            {
+              stepresult = "FAIL";
+              Console_Printf("[Tests] FAIL move (window pos)\n");
+            }
+        }
+      else if(actions[i].type == "click")
+        {
+          var foundby = "bmp";
+          outx = { value: 0 };
+          outy = { value: 0 };
+          stepdesc = "click " + actions[i].bmp;
+          status = Screen_GetPosXY(appname, windowtitle, actions[i].bmp, outx, outy, __qa_timeout_ms);
+          var layoutwinx = { value: 0 };
+          var layoutwiny = { value: 0 };
+          var havewin = (Screen_GetPosXY(appname, windowtitle, layoutwinx, layoutwiny, __qa_timeout_ms) == 0);
+          // Reject false-positive bitmap hits far from the recorded layout anchor.
+          if((status == 0) && havewin)
+            {
+              var expx = layoutwinx.value + actions[i].x;
+              var expy = layoutwiny.value + actions[i].y;
+              var dx = outx.value - expx;
+              var dy = outy.value - expy;
+              if(dx < 0) dx = -dx;
+              if(dy < 0) dy = -dy;
+              if((dx > 120) || (dy > 120))
+                {
+                  Console_Printf("[Tests] WARN %s bmp hit far from layout (dx=%d dy=%d at %d,%d) - using layout %d,%d\n",
+                                actions[i].bmp, dx, dy, outx.value, outy.value, expx, expy);
+                  outx.value = expx;
+                  outy.value = expy;
+                  foundby = "layout-sanity";
+                }
+            }
+          if(status != 0)
+            {
+              if(havewin)
+                {
+                  outx.value = layoutwinx.value + actions[i].x;
+                  outy.value = layoutwiny.value + actions[i].y;
+                  status = 0;
+                  foundby = "layout";
+                  Console_Printf("[Tests] WARN %s not found - layout fallback %d,%d\n", actions[i].bmp, outx.value, outy.value);
+                }
+            }
+          if(status == 0)
+            {
+              Screen_SetFocus(appname, windowtitle);
+              Sleep(16);
+              InpSim_Mouse_Click(outx.value, outy.value);
+              Console_Printf("[Tests] Click %s at %d,%d (%s)\n", actions[i].bmp, outx.value, outy.value, foundby);
+            }
+           else
+            {
+              stepresult = "FAIL";
+              Console_Printf("[Tests] FAIL find %s\n", actions[i].bmp);
+              if(evidenceok) EvidenceAdd(i + 1, stepdesc, stepresult);
+              if(listloaded) TraceTests_DeleteAll();
+              if(evidenceok) EvidenceEnd();
+              Console_Printf("[Tests] FAIL %s / %s (Screen_GetPosXY)\n", scriptname, session);
+              return;
+            }
+        }
+      else if(actions[i].type == "wait")
+        {
+          stepdesc = "wait " + actions[i].bmp;
+          if(Screen_WaitBitmap(appname, windowtitle, actions[i].bmp, __qa_timeout_ms, actions[i].intervalms))
+            {
+              Console_Printf("[Tests] PASS wait %s\n", actions[i].bmp);
+            }
+           else
+            {
+              stepresult = "FAIL";
+              Console_Printf("[Tests] FAIL wait %s (timeout)\n", actions[i].bmp);
+              if(evidenceok) EvidenceAdd(i + 1, stepdesc, stepresult);
+              if(listloaded) TraceTests_DeleteAll();
+              if(evidenceok) EvidenceEnd();
+              Console_Printf("[Tests] FAIL %s / %s (Screen_WaitBitmap)\n", scriptname, session);
+              return;
+            }
+        }
+      else if(actions[i].type == "text")
+        {
+          stepdesc = "text";
+          InpSim_Key_ClickByText(actions[i].value, 30);
+          Console_Printf("[Tests] Type text (%d chars)\n", actions[i].value.length);
+        }
+      else if(actions[i].type == "keydown")
+        {
+          stepdesc = "keydown " + actions[i].value;
+          InpSim_Key_PressByLiteral(actions[i].value);
+          var realms = Timer_GetMilliSeconds();
+          Console_Printf("[Tests] KeyDown %s (want=%d real=%d diff=%d)\n", actions[i].value, targetms, realms, realms - targetms);
+        }
+      else if(actions[i].type == "keyup")
+        {
+          stepdesc = "keyup " + actions[i].value;
+          InpSim_Key_UnPressByLiteral(actions[i].value);
+          var realms = Timer_GetMilliSeconds();
+          Console_Printf("[Tests] KeyUp %s (want=%d real=%d diff=%d)\n", actions[i].value, targetms, realms, realms - targetms);
+        }
+      else if(actions[i].type == "key")
+        {
+          stepdesc = "key " + actions[i].value;
+          InpSim_Key_ClickByLiteral(actions[i].value, 30);
+          Console_Printf("[Tests] Key %s\n", actions[i].value);
+        }
+
+      if(evidenceok) EvidenceAdd(i + 1, stepdesc, stepresult);
+    }
+
+  if(listloaded) TraceTests_DeleteAll();
+  if(evidenceok) EvidenceEnd();
+  Console_Printf("[Tests] End %s / %s\n", scriptname, session);
+}
+
+function Timed_002()
+{
+  var scriptname  = GetNameScript();
+  var session     = "Timed_002";
+  var appname     = "kingsquest.exe";
+  var apppath     = "D:/KingsQuest/kingsquest.exe";
+  var windowtitle     = "KingsQuest";
+  var winx        = 100;
+  var winy        = 69;
+  var winw        = 640;
+  var winh        = 400;
+  var outx = { value: 0 };
+  var outy = { value: 0 };
+  var i = 0;
+  var status = 1;
+  var stepresult = "PASS";
+  var stepdesc = "";
+  var catalogpath = "";
+  var listloaded = false;
+
+  Console_Printf("[Tests] Start %s / %s\n", scriptname, session);
+
+  var evidenceok = EvidenceStart(scriptname);
+  if(!evidenceok)
+    {
+      Console_Printf("[Tests] WARN EvidenceStart/FileCSV _ continuing without CSV\n");
+    }
+   else
+    {
+      Console_Printf("[Tests] Evidence CSV %s\n", FileCSV_GetPath());
+    }
+
+  catalogpath = GetPathScript() + ListTestFileName(scriptname);
+  if(IsItExists(catalogpath))
+    {
+      if(TraceTests_Load(catalogpath))
+        {
+          listloaded = true;
+          if(evidenceok) EvidenceAdd("", "TraceTests_Load", "PASS");
+          Console_Printf("[Tests] ListTest loaded %s\n", catalogpath);
+        }
+       else
+        {
+          if(evidenceok) EvidenceAdd("", "TraceTests_Load", "FAIL");
+          Console_Printf("[Tests] FAIL TraceTests_Load %s\n", catalogpath);
+        }
+    }
+   else
+    {
+      if(evidenceok) EvidenceAdd("", "TraceTests_Load", "SKIP");
+      Console_Printf("[Tests] ListTest not found (optional) %s\n", catalogpath);
+    }
+
+  // Application is started/focused from main() via EnsureApplication_<app>() before this test.
+  if(!ApplyWindowLayout(appname, windowtitle, winx, winy, winw, winh))
+    {
+      Console_Printf("[Tests] FAIL layout/focus before %s\n", session);
+      if(listloaded) TraceTests_DeleteAll();
+      if(evidenceok) EvidenceEnd();
+      return;
+    }
+  // Tighter match reduces false positives on small placeholder / icon crops.
+  Screen_SetBmpFindCFG(8, 25);
+
+  var actions = [
+    { type: "keydown", value: "LEFT ARROW", delayms: 3186 },
+    { type: "keyup", value: "LEFT ARROW", delayms: 141 },
+    { type: "keydown", value: "UP ARROW", delayms: 3472 },
+    { type: "keyup", value: "UP ARROW", delayms: 171 },
+    { type: "text", value: "o", delayms: 4199 },
+    { type: "text", value: "p", delayms: 393 },
+    { type: "text", value: "e", delayms: 374 },
+    { type: "text", value: "n", delayms: 416 },
+    { type: "keydown", value: "SPACEBAR", delayms: 1367 },
+    { type: "keyup", value: "SPACEBAR", delayms: 110 },
+    { type: "text", value: "d", delayms: 728 },
+    { type: "text", value: "o", delayms: 327 },
+    { type: "text", value: "o", delayms: 296 },
+    { type: "text", value: "r", delayms: 360 },
+    { type: "keydown", value: "ENTER", delayms: 1008 },
+    { type: "keyup", value: "ENTER", delayms: 78 },
+    { type: "keydown", value: "ENTER", delayms: 5800 },
+    { type: "keyup", value: "ENTER", delayms: 109 }
+  ];
+
+  if(evidenceok) FileCSV_SetAutoFlush(false);
+  Timer_Reset();
+  var targetms = 0;
+
+  for(i = 0; i < actions.length; i++)
+    {
+      var waitms = actions[i].delayms;
+      if(waitms == null || waitms == undefined) waitms = 0;
+      targetms += waitms;
+      // Never collapse keyup onto keydown when the absolute schedule is late —
+      // zero-length holds are invisible to GetAsyncKeyState (KQ title / walks).
+      if(actions[i].type == "keyup")
+        {
+          var nowms = Timer_GetMilliSeconds();
+          if(targetms < (nowms + waitms)) targetms = nowms + waitms;
+        }
+      Timer_WaitUntil(targetms);
+      if((actions[i].type != "keyup") && (actions[i].type != "wait"))
+        {
+          Screen_SetFocus(appname, windowtitle);
+        }
+      stepresult = "PASS";
+      stepdesc = actions[i].type;
+
+      if(actions[i].type == "move")
+        {
+          stepdesc = "move";
+          var layoutwinx = { value: 0 };
+          var layoutwiny = { value: 0 };
+          if(Screen_GetPosXY(appname, windowtitle, layoutwinx, layoutwiny, __qa_timeout_ms) == 0)
+            {
+              InpSim_Mouse_SetPos(layoutwinx.value + actions[i].x, layoutwiny.value + actions[i].y);
+              Console_Printf("[Tests] Move to %d,%d\n", layoutwinx.value + actions[i].x, layoutwiny.value + actions[i].y);
+            }
+           else
+            {
+              stepresult = "FAIL";
+              Console_Printf("[Tests] FAIL move (window pos)\n");
+            }
+        }
+      else if(actions[i].type == "click")
+        {
+          var foundby = "bmp";
+          outx = { value: 0 };
+          outy = { value: 0 };
+          stepdesc = "click " + actions[i].bmp;
+          status = Screen_GetPosXY(appname, windowtitle, actions[i].bmp, outx, outy, __qa_timeout_ms);
+          var layoutwinx = { value: 0 };
+          var layoutwiny = { value: 0 };
+          var havewin = (Screen_GetPosXY(appname, windowtitle, layoutwinx, layoutwiny, __qa_timeout_ms) == 0);
+          // Reject false-positive bitmap hits far from the recorded layout anchor.
+          if((status == 0) && havewin)
+            {
+              var expx = layoutwinx.value + actions[i].x;
+              var expy = layoutwiny.value + actions[i].y;
+              var dx = outx.value - expx;
+              var dy = outy.value - expy;
+              if(dx < 0) dx = -dx;
+              if(dy < 0) dy = -dy;
+              if((dx > 120) || (dy > 120))
+                {
+                  Console_Printf("[Tests] WARN %s bmp hit far from layout (dx=%d dy=%d at %d,%d) - using layout %d,%d\n",
+                                actions[i].bmp, dx, dy, outx.value, outy.value, expx, expy);
+                  outx.value = expx;
+                  outy.value = expy;
+                  foundby = "layout-sanity";
+                }
+            }
+          if(status != 0)
+            {
+              if(havewin)
+                {
+                  outx.value = layoutwinx.value + actions[i].x;
+                  outy.value = layoutwiny.value + actions[i].y;
+                  status = 0;
+                  foundby = "layout";
+                  Console_Printf("[Tests] WARN %s not found - layout fallback %d,%d\n", actions[i].bmp, outx.value, outy.value);
+                }
+            }
+          if(status == 0)
+            {
+              Screen_SetFocus(appname, windowtitle);
+              Sleep(16);
+              InpSim_Mouse_Click(outx.value, outy.value);
+              Console_Printf("[Tests] Click %s at %d,%d (%s)\n", actions[i].bmp, outx.value, outy.value, foundby);
+            }
+           else
+            {
+              stepresult = "FAIL";
+              Console_Printf("[Tests] FAIL find %s\n", actions[i].bmp);
+              if(evidenceok) EvidenceAdd(i + 1, stepdesc, stepresult);
+              if(listloaded) TraceTests_DeleteAll();
+              if(evidenceok) EvidenceEnd();
+              Console_Printf("[Tests] FAIL %s / %s (Screen_GetPosXY)\n", scriptname, session);
+              return;
+            }
+        }
+      else if(actions[i].type == "wait")
+        {
+          stepdesc = "wait " + actions[i].bmp;
+          if(Screen_WaitBitmap(appname, windowtitle, actions[i].bmp, __qa_timeout_ms, actions[i].intervalms))
+            {
+              Console_Printf("[Tests] PASS wait %s\n", actions[i].bmp);
+            }
+           else
+            {
+              stepresult = "FAIL";
+              Console_Printf("[Tests] FAIL wait %s (timeout)\n", actions[i].bmp);
+              if(evidenceok) EvidenceAdd(i + 1, stepdesc, stepresult);
+              if(listloaded) TraceTests_DeleteAll();
+              if(evidenceok) EvidenceEnd();
+              Console_Printf("[Tests] FAIL %s / %s (Screen_WaitBitmap)\n", scriptname, session);
+              return;
+            }
+        }
+      else if(actions[i].type == "text")
+        {
+          stepdesc = "text";
+          InpSim_Key_ClickByText(actions[i].value, 30);
+          Console_Printf("[Tests] Type text (%d chars)\n", actions[i].value.length);
+        }
+      else if(actions[i].type == "keydown")
+        {
+          stepdesc = "keydown " + actions[i].value;
+          InpSim_Key_PressByLiteral(actions[i].value);
+          var realms = Timer_GetMilliSeconds();
+          Console_Printf("[Tests] KeyDown %s (want=%d real=%d diff=%d)\n", actions[i].value, targetms, realms, realms - targetms);
+        }
+      else if(actions[i].type == "keyup")
+        {
+          stepdesc = "keyup " + actions[i].value;
+          InpSim_Key_UnPressByLiteral(actions[i].value);
+          var realms = Timer_GetMilliSeconds();
+          Console_Printf("[Tests] KeyUp %s (want=%d real=%d diff=%d)\n", actions[i].value, targetms, realms, realms - targetms);
+        }
+      else if(actions[i].type == "key")
+        {
+          stepdesc = "key " + actions[i].value;
+          InpSim_Key_ClickByLiteral(actions[i].value, 30);
+          Console_Printf("[Tests] Key %s\n", actions[i].value);
+        }
+
+      if(evidenceok) EvidenceAdd(i + 1, stepdesc, stepresult);
+    }
+
+  if(listloaded) TraceTests_DeleteAll();
+  if(evidenceok) EvidenceEnd();
+  Console_Printf("[Tests] End %s / %s\n", scriptname, session);
+}
+
+function Timed_003()
+{
+  var scriptname  = GetNameScript();
+  var session     = "Timed_003";
+  var appname     = "kingsquest.exe";
+  var apppath     = "D:/KingsQuest/kingsquest.exe";
+  var windowtitle     = "KingsQuest";
+  var winx        = 100;
+  var winy        = 69;
+  var winw        = 640;
+  var winh        = 400;
+  var outx = { value: 0 };
+  var outy = { value: 0 };
+  var i = 0;
+  var status = 1;
+  var stepresult = "PASS";
+  var stepdesc = "";
+  var catalogpath = "";
+  var listloaded = false;
+
+  Console_Printf("[Tests] Start %s / %s\n", scriptname, session);
+
+  var evidenceok = EvidenceStart(scriptname);
+  if(!evidenceok)
+    {
+      Console_Printf("[Tests] WARN EvidenceStart/FileCSV _ continuing without CSV\n");
+    }
+   else
+    {
+      Console_Printf("[Tests] Evidence CSV %s\n", FileCSV_GetPath());
+    }
+
+  catalogpath = GetPathScript() + ListTestFileName(scriptname);
+  if(IsItExists(catalogpath))
+    {
+      if(TraceTests_Load(catalogpath))
+        {
+          listloaded = true;
+          if(evidenceok) EvidenceAdd("", "TraceTests_Load", "PASS");
+          Console_Printf("[Tests] ListTest loaded %s\n", catalogpath);
+        }
+       else
+        {
+          if(evidenceok) EvidenceAdd("", "TraceTests_Load", "FAIL");
+          Console_Printf("[Tests] FAIL TraceTests_Load %s\n", catalogpath);
+        }
+    }
+   else
+    {
+      if(evidenceok) EvidenceAdd("", "TraceTests_Load", "SKIP");
+      Console_Printf("[Tests] ListTest not found (optional) %s\n", catalogpath);
+    }
+
+  // Application is started/focused from main() via EnsureApplication_<app>() before this test.
+  if(!ApplyWindowLayout(appname, windowtitle, winx, winy, winw, winh))
+    {
+      Console_Printf("[Tests] FAIL layout/focus before %s\n", session);
+      if(listloaded) TraceTests_DeleteAll();
+      if(evidenceok) EvidenceEnd();
+      return;
+    }
+  // Tighter match reduces false positives on small placeholder / icon crops.
+  Screen_SetBmpFindCFG(8, 25);
+
+  var actions = [
+  ];
+
+  if(evidenceok) FileCSV_SetAutoFlush(false);
+  Timer_Reset();
+  var targetms = 0;
+
+  for(i = 0; i < actions.length; i++)
+    {
+      var waitms = actions[i].delayms;
+      if(waitms == null || waitms == undefined) waitms = 0;
+      targetms += waitms;
+      // Never collapse keyup onto keydown when the absolute schedule is late —
+      // zero-length holds are invisible to GetAsyncKeyState (KQ title / walks).
+      if(actions[i].type == "keyup")
+        {
+          var nowms = Timer_GetMilliSeconds();
+          if(targetms < (nowms + waitms)) targetms = nowms + waitms;
+        }
+      Timer_WaitUntil(targetms);
+      if((actions[i].type != "keyup") && (actions[i].type != "wait"))
+        {
+          Screen_SetFocus(appname, windowtitle);
+        }
       stepresult = "PASS";
       stepdesc = actions[i].type;
 
@@ -485,4 +870,6 @@ function main()
 {
   if(!EnsureApplication_kingsquest_exe()) return;
   Timed_001();
+  Timed_002();
+  Timed_003();
 }
