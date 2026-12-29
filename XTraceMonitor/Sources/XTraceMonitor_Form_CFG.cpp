@@ -1387,7 +1387,12 @@ bool XTRACEMONITOR_FORM_CFG::RebuildTargetCombos()
         }
       else if(target.type == XTRACEMONITOR_CFG_TARGETTYPE_UART)
         {
-          edit_uartport->AddItemColumns(target.uartconfig.Get(), target.name.Get(), target.uartconfig.Get(), NULL);
+          if(edit_uartport->AddItemColumns(target.uartconfig.Get(), target.name.Get(), target.uartconfig.Get(), NULL))
+            {
+              // Text combos write item->display into the field; the field must hold only the UART config.
+              UI_ELEMENT_COMBO_ITEM* item = edit_uartport->GetItem(edit_uartport->GetItemCount() - 1);
+              if(item) item->display = item->value;
+            }
         }
     }
 
