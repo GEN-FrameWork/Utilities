@@ -11,6 +11,11 @@ cmake_minimum_required(VERSION 3.16.0)
 set(GEN_DIRECTORY "../../../")
 
 option(USE_CLANG_COMPILER_FEATURE                               "Use Clang Compiler"                                      ON)
+# One micro per platform. Declared before GEN_PreProject.cmake and project().
+set(GEN_PROJECT_STM32_MCU "STM32_F072_FEATURE")
+set(GEN_PROJECT_ESP32_MCU "ESP32_CLASSIC_FEATURE")
+include("${GEN_DIRECTORY}/Common/CMake/GEN_MCU_ProjectOptions.cmake")
+
 include("${GEN_DIRECTORY}/Common/CMake/GEN_PreProject.cmake")
 
 project(xtracemonitor)
